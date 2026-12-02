@@ -1,0 +1,1278 @@
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import tempfile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+import httpx
+from pydantic import BaseModel
+
+from .auth import (
+    COOKIE_NAME,
+    COOKIE_SECURE,
+    TOKEN_TTL_DAYS,
+    create_token,
+    decode_token,
+    get_current_user,
+    hash_password,
+    verify_password,
+)
+from .database import DB_PATH, UPLOAD_DIR, get_db, init_db
+from .push import dispatch_web_push, ensure_vapid_keys, get_vapid_public_key
+from .ws import manager
+
+MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "25")) * 1024 * 1024
+VALID_STATUSES = ("online", "away", "busy", "offline")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await init_db()
+    ensure_vapid_keys()
+    yield
+
+
+app = FastAPI(title="Conversations", version="0.1.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
+
+# --- Modèles Pydantic ---
+class AuthPayload(BaseModel):
+    username: str
+    password: str
+    invite_code: str | None = None
+
+
+class ProfileUpdate(BaseModel):
+    display_name: str = ""
+    bio: str = ""
+    status: str = "online"
+    auto_away_minutes: int = 10
+    vip_user_ids: list[int] = []
+    current_password: str | None = None
+    new_password: str | None = None
+
+
+class ChannelCreate(BaseModel):
+    name: str
+    type: str = "public"
+    member_ids: list[int] = []
+
+
+class InviteCreate(BaseModel):
+    max_uses: int = 1
+    expires_hours: int = 48
+
+
+class ReactionPayload(BaseModel):
+    emoji: str
+
+
+class SettingsUpdate(BaseModel):
+    jitsi_url: str
+
+
+class IncomingWebhookCreate(BaseModel):
+    channel_id: int
+    name: str
+
+
+class IncomingWebhookTrigger(BaseModel):
+    text: str
+    username: str | None = None
+
+
+class OutgoingWebhookCreate(BaseModel):
+    channel_id: int | None = None
+    name: str
+    target_url: str
+    trigger_word: str = ""
+    secret: str = ""
+
+
+class RoleUpdate(BaseModel):
+    role: str
+
+
+# --- Utilitaires ---
+def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] != "admin":
+        raise HTTPException(403, "Réservé aux administrateurs.")
+    return user
+
+
+def parse_vip_ids(raw: str | None) -> list[int]:
+    try:
+        data = json.loads(raw or "[]")
+        return [int(x) for x in data if isinstance(x, int) or str(x).isdigit()]
+    except Exception:
+        return []
+
+
+def set_auth_cookie(response: Response, token: str):
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=COOKIE_SECURE,
+        max_age=TOKEN_TTL_DAYS * 86400,
+    )
+
+
+async def get_channel_access(db, user_id: int, channel_id: int):
+    cur = await db.execute("SELECT id, name, type FROM channels WHERE id = ?", (channel_id,))
+    chan = await cur.fetchone()
+    if not chan:
+        return False, None, [], None
+    if chan["type"] == "public":
+        return True, "public", [], chan["name"]
+    cur = await db.execute(
+        "SELECT user_id FROM channel_members WHERE channel_id = ?", (channel_id,)
+    )
+    members = [row["user_id"] for row in await cur.fetchall()]
+    return (user_id in members), chan["type"], members, chan["name"]
+
+
+async def get_user_display(db, user_id: int) -> str:
+    cur = await db.execute("SELECT username, display_name FROM users WHERE id = ?", (user_id,))
+    row = await cur.fetchone()
+    if not row:
+        return "Inconnu"
+    return row["display_name"].strip() or row["username"]
+
+
+async def enrich_messages(db, rows: list[dict]) -> list[dict]:
+    if not rows:
+        return rows
+    msg_ids = [r["id"] for r in rows]
+    placeholders = ",".join("?" * len(msg_ids))
+
+    att_cur = await db.execute(
+        f"SELECT id, message_id, filename, mime_type, size, is_voice FROM attachments WHERE message_id IN ({placeholders})",
+        msg_ids,
+    )
+    att_map: dict[int, list[dict]] = {}
+    for a in await att_cur.fetchall():
+        att_map.setdefault(a["message_id"], []).append(dict(a))
+
+    react_cur = await db.execute(
+        f"""
+        SELECT r.message_id, r.emoji, r.user_id,
+               COALESCE(NULLIF(u.display_name, ''), u.username) as username
+        FROM reactions r
+        JOIN users u ON u.id = r.user_id
+        WHERE r.message_id IN ({placeholders})
+        """,
+        msg_ids,
+    )
+    react_map: dict[int, dict[str, list[dict]]] = {}
+    for r in await react_cur.fetchall():
+        react_map.setdefault(r["message_id"], {}).setdefault(r["emoji"], []).append(
+            {"user_id": r["user_id"], "username": r["username"]}
+        )
+
+    for row in rows:
+        row["attachments"] = att_map.get(row["id"], [])
+        row["reactions"] = react_map.get(row["id"], {})
+    return rows
+
+
+async def dispatch_outgoing_webhooks(channel_id: int, channel_name: str, username: str, content: str, msg_id: int):
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            """
+            SELECT target_url, trigger_word, secret
+            FROM outgoing_webhooks
+            WHERE enabled = 1 AND (channel_id IS NULL OR channel_id = ?)
+            """,
+            (channel_id,),
+        )
+        hooks = [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+    if not hooks:
+        return
+
+    body_dict = {
+        "event": "message.created",
+        "message_id": msg_id,
+        "channel_id": channel_id,
+        "channel_name": channel_name,
+        "username": username,
+        "text": content,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    body_bytes = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
+
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        for h in hooks:
+            tw = (h["trigger_word"] or "").strip()
+            if tw and not content.lower().startswith(tw.lower()):
+                continue
+            headers = {"Content-Type": "application/json", "User-Agent": "Conversations-Webhook/1.0"}
+            if h["secret"]:
+                sig = hmac.new(h["secret"].encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+                headers["X-Conversations-Signature"] = f"sha256={sig}"
+            try:
+                await client.post(h["target_url"], content=body_bytes, headers=headers)
+            except Exception:
+                pass
+
+
+
+class PushSubscriptionPayload(BaseModel):
+    endpoint: str
+    p256dh: str
+    auth: str
+
+
+class PushUnsubscribePayload(BaseModel):
+    endpoint: str
+
+
+@app.get("/sw.js")
+async def service_worker():
+    return FileResponse("app/static/sw.js", media_type="application/javascript")
+
+
+@app.get("/manifest.webmanifest")
+async def pwa_manifest():
+    return FileResponse("app/static/manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/api/push/vapid-public-key")
+async def vapid_public_key(user: dict = Depends(get_current_user)):
+    return {"public_key": get_vapid_public_key()}
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(payload: PushSubscriptionPayload, user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        await db.execute(
+            """
+            INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, p256dh=excluded.p256dh, auth=excluded.auth
+            """,
+            (user["id"], payload.endpoint, payload.p256dh, payload.auth),
+        )
+        await db.commit()
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
+@app.post("/api/push/unsubscribe")
+async def push_unsubscribe(payload: PushUnsubscribePayload, user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        await db.execute("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?", (payload.endpoint, user["id"]))
+        await db.commit()
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
+# --- Frontend ---
+@app.get("/")
+async def index():
+    return FileResponse("app/static/index.html")
+
+
+# --- Auth & Profil ---
+@app.get("/api/setup-status")
+async def setup_status():
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT COUNT(*) as c FROM users")
+        return {"initialized": (await cur.fetchone())["c"] > 0}
+    finally:
+        await db.close()
+
+
+@app.post("/api/auth/register")
+async def register(payload: AuthPayload, response: Response):
+    username = payload.username.strip()
+    if not re.match(r"^[a-zA-Z0-9._-]{3,24}$", username):
+        raise HTTPException(400, "Nom d'utilisateur invalide (3-24 caractères alphanumériques).")
+    if len(payload.password) < 6:
+        raise HTTPException(400, "Mot de passe trop court (6 caractères minimum).")
+
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT COUNT(*) as c FROM users")
+        is_first_user = (await cur.fetchone())["c"] == 0
+        role = "admin" if is_first_user else "member"
+
+        if not is_first_user:
+            if not payload.invite_code:
+                raise HTTPException(403, "Un code d'invitation est requis.")
+            cur = await db.execute("SELECT * FROM invites WHERE code = ?", (payload.invite_code.strip(),))
+            inv = await cur.fetchone()
+            if not inv:
+                raise HTTPException(403, "Invitation invalide.")
+            if inv["max_uses"] > 0 and inv["uses"] >= inv["max_uses"]:
+                raise HTTPException(403, "Cette invitation a atteint sa limite d'utilisation.")
+            if inv["expires_at"] and datetime.now(timezone.utc) > datetime.fromisoformat(inv["expires_at"]):
+                raise HTTPException(403, "Cette invitation a expiré.")
+
+        try:
+            cur = await db.execute(
+                "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+                (username, hash_password(payload.password), role),
+            )
+            user_id = cur.lastrowid
+        except Exception:
+            raise HTTPException(409, "Ce nom d'utilisateur est déjà pris.")
+
+        if is_first_user:
+            cur = await db.execute(
+                "INSERT INTO channels (name, type, created_by) VALUES ('général', 'public', ?)",
+                (user_id,),
+            )
+            await db.execute(
+                "INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?)",
+                (cur.lastrowid, user_id),
+            )
+        else:
+            await db.execute(
+                "UPDATE invites SET uses = uses + 1 WHERE code = ?",
+                (payload.invite_code.strip(),),
+            )
+            cur = await db.execute("SELECT id FROM channels WHERE type = 'public'")
+            for ch in await cur.fetchall():
+                await db.execute(
+                    "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)",
+                    (ch["id"], user_id),
+                )
+
+        await db.commit()
+        token = create_token(user_id, username, role)
+        set_auth_cookie(response, token)
+        return {
+            "id": user_id,
+            "username": username,
+            "display_name": "",
+            "bio": "",
+            "role": role,
+            "status": "online",
+            "auto_away_minutes": 10,
+            "vip_user_ids": [],
+        }
+    finally:
+        await db.close()
+
+
+@app.post("/api/auth/login")
+async def login(payload: AuthPayload, response: Response):
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT id, username, display_name, bio, status, auto_away_minutes, vip_user_ids, password_hash, role FROM users WHERE username = ?",
+            (payload.username.strip(),),
+        )
+        user = await cur.fetchone()
+        if not user or not verify_password(payload.password, user["password_hash"]):
+            raise HTTPException(401, "Identifiants incorrects.")
+        token = create_token(user["id"], user["username"], user["role"])
+        set_auth_cookie(response, token)
+        return {
+            "id": user["id"],
+            "username": user["username"],
+            "display_name": user["display_name"],
+            "bio": user["bio"],
+            "role": user["role"],
+            "status": user["status"],
+            "auto_away_minutes": user["auto_away_minutes"],
+            "vip_user_ids": parse_vip_ids(user["vip_user_ids"]),
+        }
+    finally:
+        await db.close()
+
+
+@app.post("/api/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie(COOKIE_NAME)
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+async def me(user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT id, username, display_name, bio, role, status, auto_away_minutes, vip_user_ids FROM users WHERE id = ?",
+            (user["id"],),
+        )
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(401, "Utilisateur introuvable.")
+        data = dict(row)
+        data["vip_user_ids"] = parse_vip_ids(data["vip_user_ids"])
+        return data
+    finally:
+        await db.close()
+
+
+@app.patch("/api/profile")
+async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_current_user)):
+    display_name = payload.display_name.strip()[:40]
+    bio = payload.bio.strip()[:200]
+    status_val = payload.status if payload.status in VALID_STATUSES else "online"
+    auto_away = max(0, min(240, int(payload.auto_away_minutes)))
+    vip_ids = sorted(set(int(i) for i in payload.vip_user_ids if i != user["id"]))
+    vip_json = json.dumps(vip_ids)
+
+    db = await get_db()
+    try:
+        if payload.new_password:
+            if len(payload.new_password) < 6:
+                raise HTTPException(400, "Nouveau mot de passe trop court (6 caractères minimum).")
+            cur = await db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],))
+            row = await cur.fetchone()
+            if not payload.current_password or not verify_password(payload.current_password, row["password_hash"]):
+                raise HTTPException(400, "Mot de passe actuel incorrect.")
+            await db.execute(
+                """
+                UPDATE users
+                SET display_name = ?, bio = ?, status = ?, auto_away_minutes = ?, vip_user_ids = ?, password_hash = ?
+                WHERE id = ?
+                """,
+                (display_name, bio, status_val, auto_away, vip_json, hash_password(payload.new_password), user["id"]),
+            )
+        else:
+            await db.execute(
+                """
+                UPDATE users
+                SET display_name = ?, bio = ?, status = ?, auto_away_minutes = ?, vip_user_ids = ?
+                WHERE id = ?
+                """,
+                (display_name, bio, status_val, auto_away, vip_json, user["id"]),
+            )
+        await db.commit()
+    finally:
+        await db.close()
+
+    await manager.set_pref_status(user["id"], status_val)
+    await manager.broadcast_all({"type": "channels_refresh"})
+    return {
+        "id": user["id"],
+        "username": user["username"],
+        "display_name": display_name,
+        "bio": bio,
+        "role": user["role"],
+        "status": status_val,
+        "auto_away_minutes": auto_away,
+        "vip_user_ids": vip_ids,
+    }
+
+
+# --- Paramètres & Jitsi ---
+@app.get("/api/settings")
+async def get_settings(user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT key, value FROM settings")
+        return {r["key"]: r["value"] for r in await cur.fetchall()}
+    finally:
+        await db.close()
+
+
+@app.put("/api/admin/settings")
+async def update_settings(payload: SettingsUpdate, user: dict = Depends(require_admin)):
+    url = payload.jitsi_url.strip().rstrip("/")
+    if url and not re.match(r"^https?://", url):
+        raise HTTPException(400, "L'URL Jitsi doit commencer par http:// ou https://")
+    db = await get_db()
+    try:
+        await db.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('jitsi_url', ?)",
+            (url or "https://meet.jit.si",),
+        )
+        await db.commit()
+        return {"jitsi_url": url or "https://meet.jit.si"}
+    finally:
+        await db.close()
+
+
+@app.post("/api/channels/{channel_id}/jitsi")
+async def start_jitsi(channel_id: int, user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        allowed, ctype, members, cname = await get_channel_access(db, user["id"], channel_id)
+        if not allowed:
+            raise HTTPException(403, "Accès refusé à ce canal.")
+
+        cur = await db.execute("SELECT value FROM settings WHERE key = 'jitsi_url'")
+        row = await cur.fetchone()
+        base_url = (row["value"] if row else "https://meet.jit.si").rstrip("/")
+        safe_slug = re.sub(r"[^a-zA-Z0-9]", "", cname or "salon")[:20] or "salon"
+        room_url = f"{base_url}/conv-{safe_slug}-{secrets.token_hex(3)}"
+        content = f"📹 Visioconférence lancée : {room_url}"
+
+        cur = await db.execute(
+            "INSERT INTO messages (channel_id, user_id, content) VALUES (?, ?, ?)",
+            (channel_id, user["id"], content),
+        )
+        msg_id = cur.lastrowid
+        await db.commit()
+
+        cur = await db.execute("SELECT created_at FROM messages WHERE id = ?", (msg_id,))
+        created_at = (await cur.fetchone())["created_at"]
+        author = await get_user_display(db, user["id"])
+    finally:
+        await db.close()
+
+    payload = {
+        "type": "message",
+        "message": {
+            "id": msg_id,
+            "channel_id": channel_id,
+            "user_id": user["id"],
+            "username": author,
+            "is_webhook": False,
+            "content": content,
+            "created_at": created_at,
+            "attachments": [],
+            "reactions": {},
+        },
+    }
+    if ctype == "public":
+        await manager.broadcast_all(payload)
+    else:
+        await manager.send_to_users(members, payload)
+    return {"url": room_url}
+
+
+# --- Utilisateurs & Modération ---
+@app.get("/api/users")
+async def list_users(user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT id, username, display_name, bio, role FROM users ORDER BY username ASC")
+        return [
+            {
+                "id": r["id"],
+                "username": r["username"],
+                "display_name": r["display_name"] or r["username"],
+                "bio": r["bio"],
+                "role": r["role"],
+                "effective_status": manager.get_effective_status(r["id"]),
+            }
+            for r in await cur.fetchall()
+        ]
+    finally:
+        await db.close()
+
+
+@app.patch("/api/admin/users/{target_id}/role")
+async def update_user_role(target_id: int, payload: RoleUpdate, user: dict = Depends(require_admin)):
+    if payload.role not in ("admin", "member"):
+        raise HTTPException(400, "Rôle invalide.")
+    if target_id == user["id"] and payload.role != "admin":
+        raise HTTPException(400, "Tu ne peux pas te retirer tes propres droits admin.")
+
+    db = await get_db()
+    try:
+        await db.execute("UPDATE users SET role = ? WHERE id = ?", (payload.role, target_id))
+        await db.commit()
+        await manager.broadcast_all({"type": "channels_refresh"})
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
+@app.delete("/api/admin/users/{target_id}")
+async def delete_user(target_id: int, user: dict = Depends(require_admin)):
+    if target_id == user["id"]:
+        raise HTTPException(400, "Tu ne peux pas supprimer ton propre compte.")
+
+    db = await get_db()
+    try:
+        await db.execute("DELETE FROM users WHERE id = ?", (target_id,))
+        await db.commit()
+    finally:
+        await db.close()
+
+    for ws in list(manager.active.get(target_id, [])):
+        try:
+            await ws.close(code=1008)
+        except Exception:
+            pass
+    await manager.broadcast_all({"type": "channels_refresh"})
+    return {"ok": True}
+
+
+# --- Canaux & DM ---
+@app.get("/api/channels")
+async def list_channels(user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            """
+            SELECT DISTINCT c.id, c.name, c.type
+            FROM channels c
+            LEFT JOIN channel_members cm ON c.id = cm.channel_id
+            WHERE c.type = 'public' OR cm.user_id = ?
+            ORDER BY c.type DESC, c.name ASC
+            """,
+            (user["id"],),
+        )
+        channels = []
+        for row in await cur.fetchall():
+            item = dict(row)
+            if item["type"] == "dm":
+                other_cur = await db.execute(
+                    """
+                    SELECT u.id, COALESCE(NULLIF(u.display_name, ''), u.username) as label
+                    FROM channel_members cm
+                    JOIN users u ON u.id = cm.user_id
+                    WHERE cm.channel_id = ? AND u.id != ?
+                    """,
+                    (item["id"], user["id"]),
+                )
+                other = await other_cur.fetchone()
+                if other:
+                    item["name"] = other["label"]
+                    item["dm_user_id"] = other["id"]
+            channels.append(item)
+        return channels
+    finally:
+        await db.close()
+
+
+@app.post("/api/channels")
+async def create_channel(payload: ChannelCreate, user: dict = Depends(get_current_user)):
+    name = re.sub(r"[^a-zA-Z0-9À-ÿ_-]", "-", payload.name.strip().lower()).strip("-")
+    if not name or len(name) > 32:
+        raise HTTPException(400, "Nom de canal invalide.")
+    if payload.type not in ("public", "private"):
+        raise HTTPException(400, "Type de canal invalide.")
+
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "INSERT INTO channels (name, type, created_by) VALUES (?, ?, ?)",
+            (name, payload.type, user["id"]),
+        )
+        channel_id = cur.lastrowid
+        member_ids = set(payload.member_ids) | {user["id"]}
+        for uid in member_ids:
+            await db.execute(
+                "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)",
+                (channel_id, uid),
+            )
+        await db.commit()
+
+        event = {"type": "channel_created", "channel": {"id": channel_id, "name": name, "type": payload.type}}
+        if payload.type == "public":
+            await manager.broadcast_all(event)
+        else:
+            await manager.send_to_users(list(member_ids), event)
+        return {"id": channel_id, "name": name, "type": payload.type}
+    finally:
+        await db.close()
+
+
+@app.delete("/api/channels/{channel_id}")
+async def delete_channel(channel_id: int, user: dict = Depends(require_admin)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT name, type FROM channels WHERE id = ?", (channel_id,))
+        ch = await cur.fetchone()
+        if not ch:
+            raise HTTPException(404, "Canal introuvable.")
+        if ch["name"] == "général" and ch["type"] == "public":
+            raise HTTPException(400, "Le canal #général ne peut pas être supprimé.")
+
+        att_cur = await db.execute(
+            "SELECT a.stored_name FROM attachments a JOIN messages m ON m.id = a.message_id WHERE m.channel_id = ?",
+            (channel_id,),
+        )
+        files = [r["stored_name"] for r in await att_cur.fetchall()]
+
+        await db.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
+        await db.commit()
+    finally:
+        await db.close()
+
+    for fname in files:
+        try:
+            os.remove(os.path.join(UPLOAD_DIR, fname))
+        except OSError:
+            pass
+
+    await manager.broadcast_all({"type": "channels_refresh"})
+    return {"ok": True}
+
+
+@app.post("/api/dm/{target_user_id}")
+async def get_or_create_dm(target_user_id: int, user: dict = Depends(get_current_user)):
+    if target_user_id == user["id"]:
+        raise HTTPException(400, "Impossible de créer un DM avec soi-même.")
+
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT id, COALESCE(NULLIF(display_name, ''), username) as label FROM users WHERE id = ?",
+            (target_user_id,),
+        )
+        target = await cur.fetchone()
+        if not target:
+            raise HTTPException(404, "Utilisateur introuvable.")
+
+        cur = await db.execute(
+            """
+            SELECT c.id FROM channels c
+            JOIN channel_members cm1 ON c.id = cm1.channel_id AND cm1.user_id = ?
+            JOIN channel_members cm2 ON c.id = cm2.channel_id AND cm2.user_id = ?
+            WHERE c.type = 'dm'
+            LIMIT 1
+            """,
+            (user["id"], target_user_id),
+        )
+        existing = await cur.fetchone()
+        if existing:
+            return {"id": existing["id"], "name": target["label"], "type": "dm", "dm_user_id": target["id"]}
+
+        cur = await db.execute(
+            "INSERT INTO channels (name, type, created_by) VALUES (?, 'dm', ?)",
+            (f"dm-{min(user['id'], target_user_id)}-{max(user['id'], target_user_id)}", user["id"]),
+        )
+        channel_id = cur.lastrowid
+        await db.execute(
+            "INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?), (?, ?)",
+            (channel_id, user["id"], channel_id, target_user_id),
+        )
+        await db.commit()
+
+        await manager.send_to_users([user["id"], target_user_id], {"type": "channels_refresh"})
+        return {"id": channel_id, "name": target["label"], "type": "dm", "dm_user_id": target["id"]}
+    finally:
+        await db.close()
+
+
+# --- Messages & Modération ---
+@app.get("/api/channels/{channel_id}/messages")
+async def get_messages(channel_id: int, limit: int = 50, user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        allowed, _, _, _ = await get_channel_access(db, user["id"], channel_id)
+        if not allowed:
+            raise HTTPException(403, "Accès refusé à ce canal.")
+
+        cur = await db.execute(
+            """
+            SELECT m.id, m.channel_id, m.user_id,
+                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
+                   CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
+                   m.content, m.created_at
+            FROM messages m
+            JOIN users u ON u.id = m.user_id
+            WHERE m.channel_id = ?
+            ORDER BY m.id DESC
+            LIMIT ?
+            """,
+            (channel_id, min(limit, 100)),
+        )
+        rows = [dict(r) for r in await cur.fetchall()]
+        rows.reverse()
+        return await enrich_messages(db, rows)
+    finally:
+        await db.close()
+
+
+@app.delete("/api/messages/{message_id}")
+async def delete_message(message_id: int, user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT channel_id, user_id FROM messages WHERE id = ?", (message_id,))
+        msg = await cur.fetchone()
+        if not msg:
+            raise HTTPException(404, "Message introuvable.")
+        if msg["user_id"] != user["id"] and user["role"] != "admin":
+            raise HTTPException(403, "Tu ne peux supprimer que tes propres messages.")
+
+        allowed, ctype, members, _ = await get_channel_access(db, user["id"], msg["channel_id"])
+        if not allowed and user["role"] != "admin":
+            raise HTTPException(403, "Accès refusé.")
+
+        att_cur = await db.execute("SELECT stored_name FROM attachments WHERE message_id = ?", (message_id,))
+        files = [r["stored_name"] for r in await att_cur.fetchall()]
+
+        await db.execute("DELETE FROM messages WHERE id = ?", (message_id,))
+        await db.commit()
+    finally:
+        await db.close()
+
+    for fname in files:
+        try:
+            os.remove(os.path.join(UPLOAD_DIR, fname))
+        except OSError:
+            pass
+
+    event = {"type": "message_deleted", "channel_id": msg["channel_id"], "message_id": message_id}
+    if ctype == "public":
+        await manager.broadcast_all(event)
+    else:
+        await manager.send_to_users(members, event)
+    return {"ok": True}
+
+
+# --- Exports & Backup ---
+@app.get("/api/channels/{channel_id}/export")
+async def export_channel(channel_id: int, format: str = "md", user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        allowed, _, _, cname = await get_channel_access(db, user["id"], channel_id)
+        if not allowed:
+            raise HTTPException(403, "Accès refusé à ce canal.")
+
+        cur = await db.execute(
+            """
+            SELECT m.id, m.created_at,
+                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as author,
+                   m.content
+            FROM messages m
+            JOIN users u ON u.id = m.user_id
+            WHERE m.channel_id = ?
+            ORDER BY m.id ASC
+            """,
+            (channel_id,),
+        )
+        rows = [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", cname or f"canal_{channel_id}")
+    if format == "json":
+        body = json.dumps({"channel": cname, "exported_at": datetime.now(timezone.utc).isoformat(), "messages": rows}, ensure_ascii=False, indent=2)
+        return PlainTextResponse(body, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{safe_name}.json"'})
+
+    lines = [f"# Export #{cname}\n"]
+    for r in rows:
+        lines.append(f"- **[{r['created_at']}] {r['author']}** : {r['content']}")
+    return PlainTextResponse("\n".join(lines), media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{safe_name}.md"'})
+
+
+@app.get("/api/admin/backup")
+async def download_backup(background_tasks: BackgroundTasks, user: dict = Depends(require_admin)):
+    fd, tmp_path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    src = sqlite3.connect(DB_PATH)
+    dst = sqlite3.connect(tmp_path)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    background_tasks.add_task(os.remove, tmp_path)
+    return FileResponse(tmp_path, media_type="application/octet-stream", filename=f"conversations-backup-{datetime.now().strftime('%Y%m%d_%H%M')}.db")
+
+
+# --- Upload fichiers & Vocaux ---
+@app.post("/api/channels/{channel_id}/upload")
+async def upload_file(
+    channel_id: int,
+    file: UploadFile = File(...),
+    content: str = Form(""),
+    is_voice: bool = Form(False),
+    user: dict = Depends(get_current_user),
+):
+    db = await get_db()
+    try:
+        allowed, ctype, members, _ = await get_channel_access(db, user["id"], channel_id)
+        if not allowed:
+            raise HTTPException(403, "Accès refusé à ce canal.")
+
+        data = await file.read()
+        if not data:
+            raise HTTPException(400, "Fichier vide.")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, f"Fichier trop volumineux (max {MAX_UPLOAD_BYTES // (1024 * 1024)} Mo).")
+
+        orig_name = os.path.basename(file.filename or ("vocal.webm" if is_voice else "fichier"))
+        ext = os.path.splitext(orig_name)[1][:10]
+        stored_name = f"{secrets.token_hex(16)}{ext}"
+        with open(os.path.join(UPLOAD_DIR, stored_name), "wb") as f:
+            f.write(data)
+
+        mime_type = file.content_type or "application/octet-stream"
+        msg_text = content.strip()
+
+        cur = await db.execute("INSERT INTO messages (channel_id, user_id, content) VALUES (?, ?, ?)", (channel_id, user["id"], msg_text))
+        msg_id = cur.lastrowid
+
+        att_cur = await db.execute(
+            "INSERT INTO attachments (message_id, filename, stored_name, mime_type, size, is_voice) VALUES (?, ?, ?, ?, ?, ?)",
+            (msg_id, orig_name, stored_name, mime_type, len(data), 1 if is_voice else 0),
+        )
+        att_id = att_cur.lastrowid
+        await db.commit()
+
+        cur = await db.execute("SELECT created_at FROM messages WHERE id = ?", (msg_id,))
+        created_at = (await cur.fetchone())["created_at"]
+        author = await get_user_display(db, user["id"])
+
+        message_obj = {
+            "id": msg_id,
+            "channel_id": channel_id,
+            "user_id": user["id"],
+            "username": author,
+            "is_webhook": False,
+            "content": msg_text,
+            "created_at": created_at,
+            "attachments": [{"id": att_id, "message_id": msg_id, "filename": orig_name, "mime_type": mime_type, "size": len(data), "is_voice": 1 if is_voice else 0}],
+            "reactions": {},
+        }
+        payload = {"type": "message", "message": message_obj}
+        if ctype == "public":
+            await manager.broadcast_all(payload)
+        else:
+            await manager.send_to_users(members, payload)
+        return message_obj
+    finally:
+        await db.close()
+
+
+@app.get("/api/files/{attachment_id}")
+async def download_file(attachment_id: int, user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT a.filename, a.stored_name, a.mime_type, m.channel_id FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.id = ?",
+            (attachment_id,),
+        )
+        att = await cur.fetchone()
+        if not att:
+            raise HTTPException(404, "Fichier introuvable.")
+        allowed, _, _, _ = await get_channel_access(db, user["id"], att["channel_id"])
+        if not allowed:
+            raise HTTPException(403, "Accès refusé.")
+        path = os.path.join(UPLOAD_DIR, att["stored_name"])
+        if not os.path.exists(path):
+            raise HTTPException(404, "Fichier absent du disque.")
+        return FileResponse(path, media_type=att["mime_type"], filename=att["filename"])
+    finally:
+        await db.close()
+
+
+# --- Réactions ---
+@app.post("/api/messages/{message_id}/reactions")
+async def toggle_reaction(message_id: int, payload: ReactionPayload, user: dict = Depends(get_current_user)):
+    emoji = payload.emoji.strip()
+    if not emoji or len(emoji) > 16:
+        raise HTTPException(400, "Emoji invalide.")
+
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT channel_id FROM messages WHERE id = ?", (message_id,))
+        msg = await cur.fetchone()
+        if not msg:
+            raise HTTPException(404, "Message introuvable.")
+        allowed, ctype, members, _ = await get_channel_access(db, user["id"], msg["channel_id"])
+        if not allowed:
+            raise HTTPException(403, "Accès refusé.")
+
+        cur = await db.execute("SELECT 1 FROM reactions WHERE message_id = ? AND user_id = ? AND emoji = ?", (message_id, user["id"], emoji))
+        if await cur.fetchone():
+            await db.execute("DELETE FROM reactions WHERE message_id = ? AND user_id = ? AND emoji = ?", (message_id, user["id"], emoji))
+        else:
+            await db.execute("INSERT INTO reactions (message_id, user_id, emoji) VALUES (?, ?, ?)", (message_id, user["id"], emoji))
+        await db.commit()
+
+        react_cur = await db.execute(
+            "SELECT r.emoji, r.user_id, COALESCE(NULLIF(u.display_name, ''), u.username) as username FROM reactions r JOIN users u ON u.id = r.user_id WHERE r.message_id = ?",
+            (message_id,),
+        )
+        reactions: dict[str, list[dict]] = {}
+        for r in await react_cur.fetchall():
+            reactions.setdefault(r["emoji"], []).append({"user_id": r["user_id"], "username": r["username"]})
+
+        event = {"type": "reaction_update", "channel_id": msg["channel_id"], "message_id": message_id, "reactions": reactions}
+        if ctype == "public":
+            await manager.broadcast_all(event)
+        else:
+            await manager.send_to_users(members, event)
+        return {"ok": True, "reactions": reactions}
+    finally:
+        await db.close()
+
+
+# --- Recherche FTS5 ---
+@app.get("/api/search")
+async def search_messages(q: str, user: dict = Depends(get_current_user)):
+    terms = [re.sub(r'["\'*]', "", t) for t in q.strip().split() if t.strip()]
+    if not terms:
+        return []
+    fts_query = " ".join(f'"{t}"*' for t in terms)
+
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            """
+            SELECT m.id, m.channel_id, c.name as channel_name, c.type as channel_type,
+                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
+                   m.content, m.created_at
+            FROM messages_fts
+            JOIN messages m ON m.id = messages_fts.rowid
+            JOIN users u ON u.id = m.user_id
+            JOIN channels c ON c.id = m.channel_id
+            LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
+            WHERE messages_fts MATCH ?
+              AND (c.type = 'public' OR cm.user_id IS NOT NULL)
+            ORDER BY m.id DESC
+            LIMIT 30
+            """,
+            (user["id"], fts_query),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+
+# --- Webhooks Entrants ---
+@app.get("/api/admin/webhooks/incoming")
+async def list_incoming_webhooks(user: dict = Depends(require_admin)):
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT w.id, w.name, w.token, w.channel_id, c.name as channel_name, w.created_at FROM incoming_webhooks w JOIN channels c ON c.id = w.channel_id ORDER BY w.id DESC"
+        )
+        return [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+
+@app.post("/api/admin/webhooks/incoming")
+async def create_incoming_webhook(payload: IncomingWebhookCreate, user: dict = Depends(require_admin)):
+    name = payload.name.strip()[:40]
+    if not name:
+        raise HTTPException(400, "Nom requis.")
+    token = secrets.token_urlsafe(24)
+    db = await get_db()
+    try:
+        cur = await db.execute("INSERT INTO incoming_webhooks (channel_id, name, token, created_by) VALUES (?, ?, ?, ?)", (payload.channel_id, name, token, user["id"]))
+        await db.commit()
+        return {"id": cur.lastrowid, "name": name, "token": token, "channel_id": payload.channel_id}
+    finally:
+        await db.close()
+
+
+@app.delete("/api/admin/webhooks/incoming/{webhook_id}")
+async def delete_incoming_webhook(webhook_id: int, user: dict = Depends(require_admin)):
+    db = await get_db()
+    try:
+        await db.execute("DELETE FROM incoming_webhooks WHERE id = ?", (webhook_id,))
+        await db.commit()
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
+@app.post("/api/webhooks/in/{token}")
+async def trigger_incoming_webhook(token: str, payload: IncomingWebhookTrigger):
+    content = payload.text.strip()
+    if not content or len(content) > 4000:
+        raise HTTPException(400, "Champ 'text' vide ou trop long.")
+
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT w.channel_id, w.name, w.created_by, c.type FROM incoming_webhooks w JOIN channels c ON c.id = w.channel_id WHERE w.token = ?",
+            (token,),
+        )
+        hook = await cur.fetchone()
+        if not hook:
+            raise HTTPException(404, "Webhook introuvable.")
+
+        bot_name = (payload.username or hook["name"]).strip()[:40]
+        cur = await db.execute("INSERT INTO messages (channel_id, user_id, content, webhook_name) VALUES (?, ?, ?, ?)", (hook["channel_id"], hook["created_by"], content, bot_name))
+        msg_id = cur.lastrowid
+        await db.commit()
+
+        cur = await db.execute("SELECT created_at FROM messages WHERE id = ?", (msg_id,))
+        created_at = (await cur.fetchone())["created_at"]
+
+        members = []
+        if hook["type"] != "public":
+            m_cur = await db.execute("SELECT user_id FROM channel_members WHERE channel_id = ?", (hook["channel_id"],))
+            members = [r["user_id"] for r in await m_cur.fetchall()]
+    finally:
+        await db.close()
+
+    ws_payload = {
+        "type": "message",
+        "message": {"id": msg_id, "channel_id": hook["channel_id"], "user_id": hook["created_by"], "username": bot_name, "is_webhook": True, "content": content, "created_at": created_at, "attachments": [], "reactions": {}},
+    }
+    if hook["type"] == "public":
+        await manager.broadcast_all(ws_payload)
+    else:
+        await manager.send_to_users(members, ws_payload)
+    return {"ok": True, "message_id": msg_id}
+
+
+# --- Webhooks Sortants ---
+@app.get("/api/admin/webhooks/outgoing")
+async def list_outgoing_webhooks(user: dict = Depends(require_admin)):
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT w.id, w.name, w.channel_id, COALESCE(c.name, 'Tous les canaux') as channel_name, w.target_url, w.trigger_word, w.secret, w.enabled, w.created_at FROM outgoing_webhooks w LEFT JOIN channels c ON c.id = w.channel_id ORDER BY w.id DESC"
+        )
+        return [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+
+@app.post("/api/admin/webhooks/outgoing")
+async def create_outgoing_webhook(payload: OutgoingWebhookCreate, user: dict = Depends(require_admin)):
+    name = payload.name.strip()[:40]
+    url = payload.target_url.strip()
+    if not name or not re.match(r"^https?://", url):
+        raise HTTPException(400, "Nom et URL cible (http/https) requis.")
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "INSERT INTO outgoing_webhooks (channel_id, name, target_url, trigger_word, secret) VALUES (?, ?, ?, ?, ?)",
+            (payload.channel_id, name, url, payload.trigger_word.strip(), payload.secret.strip()),
+        )
+        await db.commit()
+        return {"id": cur.lastrowid, "name": name}
+    finally:
+        await db.close()
+
+
+@app.delete("/api/admin/webhooks/outgoing/{webhook_id}")
+async def delete_outgoing_webhook(webhook_id: int, user: dict = Depends(require_admin)):
+    db = await get_db()
+    try:
+        await db.execute("DELETE FROM outgoing_webhooks WHERE id = ?", (webhook_id,))
+        await db.commit()
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
+# --- Invitations ---
+@app.get("/api/invites")
+async def list_invites(user: dict = Depends(require_admin)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT code, max_uses, uses, expires_at, created_at FROM invites ORDER BY created_at DESC")
+        return [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+
+@app.post("/api/invites")
+async def create_invite(payload: InviteCreate, user: dict = Depends(require_admin)):
+    code = secrets.token_urlsafe(8)
+    expires_at = (datetime.now(timezone.utc) + timedelta(hours=payload.expires_hours)).isoformat() if payload.expires_hours > 0 else None
+    db = await get_db()
+    try:
+        await db.execute("INSERT INTO invites (code, created_by, max_uses, expires_at) VALUES (?, ?, ?, ?)", (code, user["id"], max(0, payload.max_uses), expires_at))
+        await db.commit()
+        return {"code": code, "max_uses": payload.max_uses, "expires_at": expires_at}
+    finally:
+        await db.close()
+
+
+@app.delete("/api/invites/{code}")
+async def delete_invite(code: str, user: dict = Depends(require_admin)):
+    db = await get_db()
+    try:
+        await db.execute("DELETE FROM invites WHERE code = ?", (code,))
+        await db.commit()
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
+# --- WebSocket Temps Réel ---
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    token = ws.cookies.get(COOKIE_NAME)
+    user = decode_token(token) if token else None
+    if not user:
+        await ws.close(code=1008)
+        return
+
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT status FROM users WHERE id = ?", (user["id"],))
+        row = await cur.fetchone()
+        pref_status = row["status"] if row else "online"
+    finally:
+        await db.close()
+
+    await manager.connect(user["id"], ws, pref_status)
+    try:
+        while True:
+            data = await ws.receive_json()
+            msg_type = data.get("type")
+
+            if msg_type == "activity":
+                await manager.set_auto_away(user["id"], bool(data.get("away")))
+
+            elif msg_type == "message":
+                channel_id = int(data.get("channel_id", 0))
+                content = str(data.get("content", "")).strip()
+                if not content or len(content) > 4000:
+                    continue
+
+                db = await get_db()
+                try:
+                    allowed, ctype, members, cname = await get_channel_access(db, user["id"], channel_id)
+                    if not allowed:
+                        continue
+                    cur = await db.execute("INSERT INTO messages (channel_id, user_id, content) VALUES (?, ?, ?)", (channel_id, user["id"], content))
+                    msg_id = cur.lastrowid
+                    await db.commit()
+                    cur = await db.execute("SELECT created_at FROM messages WHERE id = ?", (msg_id,))
+                    created_at = (await cur.fetchone())["created_at"]
+                    author = await get_user_display(db, user["id"])
+                finally:
+                    await db.close()
+
+                payload = {
+                    "type": "message",
+                    "message": {"id": msg_id, "channel_id": channel_id, "user_id": user["id"], "username": author, "is_webhook": False, "content": content, "created_at": created_at, "attachments": [], "reactions": {}},
+                }
+                if ctype == "public":
+                    await manager.broadcast_all(payload)
+                else:
+                    await manager.send_to_users(members, payload)
+
+                asyncio.create_task(dispatch_outgoing_webhooks(channel_id, cname or "", author, content, msg_id))
+                asyncio.create_task(dispatch_web_push(channel_id, ctype, members, user["id"], author, content, cname or ""))
+
+            elif msg_type == "typing":
+                channel_id = int(data.get("channel_id", 0))
+                db = await get_db()
+                try:
+                    allowed, ctype, members, _ = await get_channel_access(db, user["id"], channel_id)
+                    author = await get_user_display(db, user["id"])
+                finally:
+                    await db.close()
+                if not allowed:
+                    continue
+                payload = {"type": "typing", "channel_id": channel_id, "username": author}
+                if ctype == "public":
+                    await manager.broadcast_all(payload)
+                else:
+                    await manager.send_to_users(members, payload)
+    except WebSocketDisconnect:
+        await manager.disconnect(user["id"], ws)

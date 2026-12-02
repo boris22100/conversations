@@ -1,0 +1,15 @@
+services:
+  conversations:
+    build: .
+    container_name: conversations
+    restart: unless-stopped
+    ports:
+      - "8005:8000"
+    environment:
+      - DATA_DIR=/data
+      # Optionnel : généré automatiquement dans /data/.secret_key si omis
+      # - SECRET_KEY=change-moi-par-une-cle-aleatoire
+      # Passer à "true" derrière un reverse proxy HTTPS
+      - COOKIE_SECURE=false
+    volumes:
+      - ./data:/data

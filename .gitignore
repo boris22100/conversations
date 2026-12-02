@@ -1,0 +1,23 @@
+# Données runtime & sauvegardes
+data/
+backups/
+*.db
+*.db-shm
+*.db-wal
+.secret_key
+.vapid_*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# CSS généré au build Docker
+app/static/styles.css
+
+# Scripts temporaires & OS
+update_*.sh
+setup_*.sh
+.DS_Store

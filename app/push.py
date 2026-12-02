@@ -1,0 +1,140 @@
+import asyncio
+import base64
+import json
+import os
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from pywebpush import WebPushException, webpush
+
+from .database import DATA_DIR, get_db
+from .ws import manager
+
+VAPID_PRIV_PATH = os.path.join(DATA_DIR, ".vapid_private.pem")
+VAPID_PUB_PATH = os.path.join(DATA_DIR, ".vapid_public")
+VAPID_CLAIMS = {"sub": os.getenv("VAPID_SUBJECT", "mailto:admin@conversations.local")}
+
+
+def ensure_vapid_keys() -> tuple[str, str]:
+    os.makedirs(DATA_DIR, exist_ok=True)
+    if os.path.exists(VAPID_PRIV_PATH) and os.path.exists(VAPID_PUB_PATH):
+        with open(VAPID_PUB_PATH, "r", encoding="utf-8") as f:
+            return VAPID_PRIV_PATH, f.read().strip()
+
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    pem_private = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    pub_bytes = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.X962,
+        format=serialization.PublicFormat.UncompressedPoint,
+    )
+    pub_b64 = base64.urlsafe_b64encode(pub_bytes).rstrip(b"=").decode("ascii")
+
+    with open(VAPID_PRIV_PATH, "wb") as f:
+        f.write(pem_private)
+    os.chmod(VAPID_PRIV_PATH, 0o600)
+    with open(VAPID_PUB_PATH, "w", encoding="utf-8") as f:
+        f.write(pub_b64)
+    return VAPID_PRIV_PATH, pub_b64
+
+
+def get_vapid_public_key() -> str:
+    _, pub = ensure_vapid_keys()
+    return pub
+
+
+def _send_single_push(sub_info: dict, payload_str: str, priv_path: str) -> bool:
+    try:
+        webpush(
+            subscription_info=sub_info,
+            data=payload_str,
+            vapid_private_key=priv_path,
+            vapid_claims=VAPID_CLAIMS,
+            ttl=3600,
+        )
+        return True
+    except WebPushException as exc:
+        if exc.response is not None and exc.response.status_code in (404, 410):
+            return False  # Abonnement expiré à nettoyer
+        return True
+    except Exception:
+        return True
+
+
+async def dispatch_web_push(
+    channel_id: int,
+    channel_type: str,
+    members: list[int],
+    sender_id: int,
+    sender_name: str,
+    content: str,
+    channel_name: str = "",
+):
+    priv_path, _ = ensure_vapid_keys()
+    db = await get_db()
+    try:
+        if channel_type == "public":
+            cur = await db.execute(
+                """
+                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.status, u.vip_user_ids
+                FROM push_subscriptions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.user_id != ?
+                """,
+                (sender_id,),
+            )
+        else:
+            targets = [uid for uid in members if uid != sender_id]
+            if not targets:
+                return
+            placeholders = ",".join("?" * len(targets))
+            cur = await db.execute(
+                f"""
+                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.status, u.vip_user_ids
+                FROM push_subscriptions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.user_id IN ({placeholders})
+                """,
+                targets,
+            )
+        subs = [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+    if not subs:
+        return
+
+    title = f"{sender_name}" + (f" (#{channel_name})" if channel_name and channel_type != "dm" else "")
+    body = (content or "Nouveau média reçu")[:180]
+    payload_str = json.dumps({"title": title, "body": body, "channel_id": channel_id}, ensure_ascii=False)
+
+    expired_ids: list[int] = []
+    for s in subs:
+        eff_status = manager.get_effective_status(s["user_id"])
+        pref_status = s["status"] or "online"
+        if eff_status == "busy" or pref_status == "busy":
+            try:
+                vips = json.loads(s["vip_user_ids"] or "[]")
+            except Exception:
+                vips = []
+            if sender_id not in vips:
+                continue
+
+        sub_info = {
+            "endpoint": s["endpoint"],
+            "keys": {"p256dh": s["p256dh"], "auth": s["auth"]},
+        }
+        ok = await asyncio.to_thread(_send_single_push, sub_info, payload_str, priv_path)
+        if not ok:
+            expired_ids.append(s["id"])
+
+    if expired_ids:
+        db = await get_db()
+        try:
+            placeholders = ",".join("?" * len(expired_ids))
+            await db.execute(f"DELETE FROM push_subscriptions WHERE id IN ({placeholders})", expired_ids)
+            await db.commit()
+        finally:
+            await db.close()
