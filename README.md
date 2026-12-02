@@ -1,18 +1,18 @@
 # Conversations
 
-Messagerie temps réel auto-hébergée, légère et souveraine. Conçue dans un seul conteneur Docker (Python/FastAPI + SQLite WAL + WebSockets natifs), sans base de données externe ni dépendance CDN.
+Messagerie temps réel auto-hébergée, légère et souveraine. Conçue dans un seul conteneur Docker non-root (Python/FastAPI + SQLite WAL + WebSockets natifs), sans base de données externe ni dépendance CDN.
 
 ## Fonctionnalités
 
 * **Canaux & Messages directs** : canaux publics, privés et DM avec présence temps réel et indicateur de frappe.
 * **Médias & Vocaux** : envoi de fichiers (drag & drop, `Ctrl+V`, trombone), aperçu inline des images et enregistrement de messages vocaux (`MediaRecorder` Opus/WebM).
 * **Visioconférence Jitsi** : serveur Jitsi configurable depuis l'administration, création de salon en un clic dans chaque canal.
-* **Webhooks entrants & sortants** : intégration simple (n8n, monitoring, scripts) avec signature HMAC-SHA256 optionnelle.
+* **Webhooks entrants & sortants** : intégration simple (n8n, monitoring, scripts) avec signature HMAC-SHA256 optionnelle (canaux publics uniquement pour les webhooks globaux).
 * **Recherche plein texte** : indexation instantanée via SQLite `FTS5`.
 * **Profil & Statuts** : En ligne, Absent, Occupé (coupe les notifications sauf contacts **VIP**), Hors ligne et absence automatique configurable.
 * **PWA & Web Push (VAPID)** : installable sur mobile/bureau avec notifications push navigateur fermé.
 * **3 thèmes** : **BoWiz** (par défaut), Sombre et Clair.
-* **Administration & Souveraineté** : invitations par lien, gestion des rôles/modération, export des canaux (`.md` / `.json`) et sauvegarde SQLite à chaud (`.db`).
+* **Administration & Souveraineté** : invitations par lien, gestion des rôles/modération avec révocation immédiate, export des canaux (`.md` / `.json`) et sauvegarde SQLite à chaud (`.db`).
 
 ## Déploiement rapide (Docker Compose)
 
@@ -27,9 +27,13 @@ services:
       - "127.0.0.1:8005:8000"
     environment:
       - DATA_DIR=/data
-      # Passer à "true" derrière un reverse proxy HTTPS
+      # Recommandé derrière un reverse proxy HTTPS (passer à "false" en HTTP local)
       - COOKIE_SECURE=true
+      # Taille max par fichier (en Mo) et quota global de stockage (en Mo)
       - MAX_UPLOAD_MB=25
+      - MAX_STORAGE_MB=1024
+      # Optionnel : généré automatiquement dans /data/.secret_key si omis (32 car. min si défini)
+      # - SECRET_KEY=une-cle-aleatoire-de-plus-de-32-caracteres
     volumes:
       - ./data:/data
     networks:
@@ -40,14 +44,17 @@ networks:
     external: true
 ```
 
+Le conteneur s'exécute sous l'utilisateur non-root `conv` (`UID 1000`). Prépare le répertoire de données avant le premier démarrage :
+
 ```bash
+mkdir -p data && sudo chown -R 1000:1000 data
 docker network create proxy-net 2>/dev/null || true
 docker compose pull && docker compose up -d
 ```
 
 Au premier accès, le premier compte créé devient automatiquement **administrateur** et le canal `#général` est initialisé.
 
-> **Note :** les messages vocaux, le mode PWA et les notifications Web Push nécessitent **HTTPS** (ou `localhost`).
+> **Note :** avec `COOKIE_SECURE=true`, l'accès doit se faire via un reverse proxy **HTTPS** (également requis par les navigateurs pour les messages vocaux, le mode PWA et les notifications Web Push).
 
 ## Webhooks entrants
 
