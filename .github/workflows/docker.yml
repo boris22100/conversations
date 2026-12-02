@@ -61,7 +61,7 @@ jobs:
         run: pip-audit -r requirements.txt
 
   e2e:
-    name: Playwright E2E (Critical Flows)
+    name: Playwright E2E & Accessibility (axe-core)
     runs-on: ubuntu-latest
     needs: [ frontend, backend ]
     steps:
@@ -75,7 +75,7 @@ jobs:
 
       - name: Install app & Playwright
         run: |
-          pip install -r requirements.txt playwright
+          pip install -r requirements.txt playwright axe-playwright-python
           playwright install --with-deps chromium
 
       - name: Run Playwright E2E

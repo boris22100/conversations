@@ -26,6 +26,7 @@ from .auth import (
     verify_password,
 )
 from .database import DB_PATH, UPLOAD_DIR, get_db, init_db
+from .icons import ensure_pwa_icons
 from .push import dispatch_web_push, ensure_vapid_keys, get_vapid_public_key
 from .ws import manager
 
@@ -37,6 +38,7 @@ VALID_STATUSES = ("online", "away", "busy", "offline")
 async def lifespan(_: FastAPI):
     await init_db()
     ensure_vapid_keys()
+    ensure_pwa_icons()
     yield
 
 

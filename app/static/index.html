@@ -6,63 +6,72 @@
   <title>Conversations v0.1.0</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <meta name="theme-color" content="#0e161f" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body class="h-screen overflow-hidden font-sans antialiased">
 
   <!-- Écran Connexion / Inscription -->
-  <div id="auth-view" class="hidden h-full flex items-center justify-center p-4">
+  <main id="auth-view" class="hidden h-full flex items-center justify-center p-4">
     <div class="w-full max-w-sm bg-surface border border-theme rounded-2xl p-7 shadow-2xl">
-      <div class="flex items-baseline gap-2 mb-1">
-        <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-        <span class="text-xs font-mono text-muted">v0.1.0</span>
-      </div>
-      <p id="auth-subtitle" class="text-sm text-muted mb-6">Connecte-toi pour rejoindre tes canaux.</p>
-
-      <div id="auth-tabs" class="flex gap-1.5 mb-5 bg-input p-1 rounded-xl border border-theme">
-        <button id="tab-login" class="flex-1 py-1.5 text-sm rounded-lg font-medium transition">Connexion</button>
-        <button id="tab-register" class="flex-1 py-1.5 text-sm rounded-lg transition">Inscription</button>
-      </div>
-
-      <form id="auth-form" class="space-y-4">
+      <div class="flex items-center gap-3 mb-2">
+        <img src="/static/icon.svg" alt="Logo Conversations" class="w-11 h-11 rounded-2xl shadow-md shrink-0" />
         <div>
-          <label class="block text-xs text-muted mb-1">Nom d'utilisateur</label>
-          <input id="auth-username" type="text" required class="w-full bg-input border border-theme rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
+          <div class="flex items-baseline gap-2">
+            <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
+            <span class="text-xs font-mono text-muted">v0.1.0</span>
+          </div>
+          <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
+        </div>
+      </div>
+
+      <div id="auth-tabs" role="tablist" aria-label="Mode d'authentification" class="flex gap-1.5 my-5 bg-input p-1 rounded-xl border border-theme">
+        <button id="tab-login" role="tab" aria-selected="true" class="flex-1 py-1.5 text-sm rounded-lg font-medium transition">Connexion</button>
+        <button id="tab-register" role="tab" aria-selected="false" class="flex-1 py-1.5 text-sm rounded-lg transition">Inscription</button>
+      </div>
+
+      <form id="auth-form" class="space-y-4 mt-4">
+        <div>
+          <label for="auth-username" class="block text-xs text-muted mb-1">Nom d'utilisateur</label>
+          <input id="auth-username" type="text" required autocomplete="username" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
         </div>
         <div>
-          <label class="block text-xs text-muted mb-1">Mot de passe</label>
-          <input id="auth-password" type="password" required class="w-full bg-input border border-theme rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
+          <label for="auth-password" class="block text-xs text-muted mb-1">Mot de passe</label>
+          <input id="auth-password" type="password" required autocomplete="current-password" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
         </div>
         <div id="invite-field" class="hidden">
-          <label class="block text-xs text-muted mb-1">Code d'invitation</label>
+          <label for="auth-invite" class="block text-xs text-muted mb-1">Code d'invitation</label>
           <input id="auth-invite" type="text" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
         </div>
-        <p id="auth-error" class="text-xs text-rose-400 hidden"></p>
+        <p id="auth-error" role="alert" class="text-xs text-rose-400 hidden"></p>
         <button type="submit" id="auth-submit" class="w-full btn-accent font-medium py-2.5 rounded-xl text-sm transition shadow-md">
           Se connecter
         </button>
       </form>
     </div>
-  </div>
+  </main>
 
   <!-- Interface Principale -->
   <div id="app-view" class="hidden h-full flex p-2.5 gap-2.5 bg-app">
     <!-- Sidebar -->
-    <aside class="w-64 bg-sidebar border border-theme rounded-2xl flex flex-col shrink-0 overflow-hidden shadow-lg">
-      <div class="h-14 px-4 border-b border-theme flex items-center justify-between">
-        <div class="flex items-baseline gap-2">
-          <span class="font-bold tracking-tight text-[15px]">conversations</span>
-          <span class="text-[11px] font-mono text-muted">v0.1.0</span>
+    <aside aria-label="Navigation des canaux et membres" class="w-64 bg-sidebar border border-theme rounded-2xl flex flex-col shrink-0 overflow-hidden shadow-lg">
+      <div class="h-14 px-3.5 border-b border-theme flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
+          <div class="flex items-baseline gap-1.5">
+            <span class="font-bold tracking-tight text-[15px]">conversations</span>
+            <span class="text-[11px] font-mono text-muted">v0.1.0</span>
+          </div>
         </div>
-        <span id="ws-status" class="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Connecté"></span>
+        <span id="ws-status" role="status" aria-label="Statut temps réel connecté" class="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Connecté"></span>
       </div>
 
-      <div class="flex-1 overflow-y-auto p-3 space-y-6">
+      <nav aria-label="Canaux et messages directs" class="flex-1 overflow-y-auto p-3 space-y-6">
         <div>
           <div class="flex items-center justify-between px-2.5 mb-2">
             <span class="text-[11px] font-semibold uppercase tracking-wider text-muted">Canaux</span>
-            <button id="btn-new-channel" class="w-6 h-6 flex items-center justify-center rounded-lg item-hover text-muted hover:text-accent text-base leading-none transition" title="Nouveau canal">+</button>
+            <button id="btn-new-channel" aria-label="Créer un canal" class="w-6 h-6 flex items-center justify-center rounded-lg item-hover text-muted hover:text-accent text-base leading-none transition" title="Nouveau canal">+</button>
           </div>
           <ul id="channels-list" class="space-y-1"></ul>
         </div>
@@ -73,23 +82,24 @@
           </div>
           <ul id="users-list" class="space-y-1"></ul>
         </div>
-      </div>
+      </nav>
 
       <!-- Pied de sidebar -->
-      <div class="p-3 border-t border-theme space-y-2.5 bg-surface/50">
+      <div class="p-3 border-t border-theme space-y-2 bg-surface/50">
         <button id="btn-push" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-elevated/70 hover:opacity-90 border border-theme text-xs transition">
-          <span class="flex items-center gap-2"><span>🔔</span><span>Push : <strong id="push-label" class="text-muted">Inactif</strong></span></span>
+          <span class="flex items-center gap-2"><span aria-hidden="true">🔔</span><span>Push : <strong id="push-label" class="text-muted">Inactif</strong></span></span>
           <span class="text-muted text-[10px]">Basculer</span>
         </button>
+
         <button id="btn-theme" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-elevated/70 hover:opacity-90 border border-theme text-xs transition">
-          <span class="flex items-center gap-2"><span>◆</span><span>Thème : <strong id="theme-label" class="text-accent">BoWiz</strong></span></span>
+          <span class="flex items-center gap-2"><span aria-hidden="true">◆</span><span>Thème : <strong id="theme-label" class="text-accent">BoWiz</strong></span></span>
           <span class="text-muted text-[10px]">Changer</span>
         </button>
 
-        <div class="flex items-center justify-between gap-2 px-1">
+        <div class="flex items-center justify-between gap-2 px-1 pt-0.5">
           <div class="flex items-center gap-2.5 truncate">
             <div class="relative shrink-0">
-              <div id="me-avatar" class="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold text-white bg-emerald-600"></div>
+              <div id="me-avatar" aria-hidden="true" class="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold text-white bg-emerald-600"></div>
               <span id="me-status-dot" class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[var(--bg-sidebar)] bg-emerald-500"></span>
             </div>
             <div class="truncate">
@@ -98,9 +108,9 @@
             </div>
           </div>
           <div class="flex gap-1 shrink-0">
-            <button id="btn-profile" class="w-7 h-7 flex items-center justify-center text-xs bg-elevated rounded-lg hover:opacity-80 transition" title="Mon profil">👤</button>
-            <button id="btn-admin" class="hidden w-7 h-7 flex items-center justify-center text-xs bg-elevated rounded-lg hover:opacity-80 transition" title="Administration">⚙️</button>
-            <button id="btn-logout" class="w-7 h-7 flex items-center justify-center text-xs bg-elevated hover:bg-rose-500/20 hover:text-rose-400 rounded-lg transition" title="Déconnexion">↪</button>
+            <button id="btn-profile" aria-label="Mon profil" class="w-7 h-7 flex items-center justify-center text-xs bg-elevated rounded-lg hover:opacity-80 transition" title="Mon profil">👤</button>
+            <button id="btn-admin" aria-label="Administration" class="hidden w-7 h-7 flex items-center justify-center text-xs bg-elevated rounded-lg hover:opacity-80 transition" title="Administration">⚙️</button>
+            <button id="btn-logout" aria-label="Déconnexion" class="w-7 h-7 flex items-center justify-center text-xs bg-elevated hover:bg-rose-500/20 hover:text-rose-400 rounded-lg transition" title="Déconnexion">↪</button>
           </div>
         </div>
       </div>
@@ -110,8 +120,8 @@
     <main id="drop-zone" class="flex-1 flex flex-col min-w-0 bg-surface border border-theme rounded-2xl overflow-hidden shadow-lg relative">
       <header class="h-14 px-5 border-b border-theme flex items-center justify-between gap-3 shrink-0 bg-sidebar/40">
         <div class="flex items-center gap-2 truncate">
-          <span id="current-channel-prefix" class="text-accent font-bold text-lg">#</span>
-          <h2 id="current-channel-name" class="font-semibold truncate text-[15px]">Sélectionne un canal</h2>
+          <span id="current-channel-prefix" aria-hidden="true" class="text-accent font-bold text-lg">#</span>
+          <h1 id="current-channel-name" class="font-semibold truncate text-[15px]">Sélectionne un canal</h1>
         </div>
 
         <div class="flex items-center gap-2">
@@ -120,35 +130,36 @@
           </button>
 
           <div class="relative">
-            <button id="btn-export" class="px-3 py-1.5 bg-elevated border border-theme hover:opacity-85 rounded-full text-xs font-medium transition" title="Exporter l'historique">
+            <button id="btn-export" aria-haspopup="true" aria-expanded="false" class="px-3 py-1.5 bg-elevated border border-theme hover:opacity-85 rounded-full text-xs font-medium transition" title="Exporter l'historique">
               ⬇️ Export
             </button>
-            <div id="export-menu" class="hidden absolute right-0 mt-1.5 w-40 bg-surface border border-theme rounded-xl shadow-2xl py-1.5 z-40 text-xs">
-              <button id="export-md" class="w-full text-left px-3.5 py-2 item-hover">Markdown (.md)</button>
-              <button id="export-json" class="w-full text-left px-3.5 py-2 item-hover">JSON (.json)</button>
+            <div id="export-menu" role="menu" class="hidden absolute right-0 mt-1.5 w-40 bg-surface border border-theme rounded-xl shadow-2xl py-1.5 z-40 text-xs">
+              <button id="export-md" role="menuitem" class="w-full text-left px-3.5 py-2 item-hover">Markdown (.md)</button>
+              <button id="export-json" role="menuitem" class="w-full text-left px-3.5 py-2 item-hover">JSON (.json)</button>
             </div>
           </div>
 
-          <button id="btn-del-channel" class="hidden w-8 h-8 flex items-center justify-center bg-elevated border border-theme hover:bg-rose-500/20 hover:text-rose-400 rounded-full text-xs transition" title="Supprimer ce canal">
+          <button id="btn-del-channel" aria-label="Supprimer ce canal" class="hidden w-8 h-8 flex items-center justify-center bg-elevated border border-theme hover:bg-rose-500/20 hover:text-rose-400 rounded-full text-xs transition" title="Supprimer ce canal">
             🗑️
           </button>
 
           <div class="relative w-52">
+            <label for="search-input" class="sr-only">Rechercher dans les messages</label>
             <input id="search-input" type="search" placeholder="Rechercher..." class="w-full bg-input border border-theme rounded-full px-3.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
-            <div id="search-results" class="hidden absolute right-0 mt-2 w-96 max-h-80 overflow-y-auto bg-surface border border-theme rounded-2xl shadow-2xl p-2 space-y-1 z-40"></div>
+            <div id="search-results" role="region" aria-label="Résultats de recherche" class="hidden absolute right-0 mt-2 w-96 max-h-80 overflow-y-auto bg-surface border border-theme rounded-2xl shadow-2xl p-2 space-y-1 z-40"></div>
           </div>
         </div>
       </header>
 
-      <div id="messages-box" class="flex-1 overflow-y-auto p-5 space-y-2.5"></div>
+      <div id="messages-box" role="log" aria-live="polite" aria-label="Fil de discussion" class="flex-1 overflow-y-auto p-5 space-y-2.5"></div>
 
       <!-- Zone de saisie -->
       <div class="px-5 pb-4 pt-1 shrink-0 relative">
-        <div id="typing-indicator" class="h-5 text-xs text-muted italic px-2"></div>
+        <div id="typing-indicator" aria-live="polite" class="h-5 text-xs text-muted italic px-2"></div>
 
-        <div id="emoji-picker" class="hidden absolute bottom-18 left-5 bg-surface border border-theme rounded-2xl p-3 shadow-2xl grid grid-cols-8 gap-1 z-30"></div>
+        <div id="emoji-picker" role="dialog" aria-label="Sélecteur d'émoticônes" class="hidden absolute bottom-18 left-5 bg-surface border border-theme rounded-2xl p-3 shadow-2xl grid grid-cols-8 gap-1 z-30"></div>
 
-        <div id="voice-bar" class="hidden mb-2.5 flex items-center justify-between bg-rose-500/15 border border-rose-500/40 rounded-2xl px-4 py-2 text-xs">
+        <div id="voice-bar" role="status" class="hidden mb-2.5 flex items-center justify-between bg-rose-500/15 border border-rose-500/40 rounded-2xl px-4 py-2 text-xs">
           <div class="flex items-center gap-2">
             <span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse"></span>
             <span>Enregistrement vocal... <strong id="voice-timer">00:00</strong></span>
@@ -160,10 +171,12 @@
         </div>
 
         <form id="message-form" class="flex items-center gap-2 bg-input border border-theme rounded-2xl p-1.5 pl-2.5 focus-within:ring-2 focus-within:ring-emerald-500/40 transition">
+          <label for="file-input" class="sr-only">Choisir un fichier à envoyer</label>
           <input id="file-input" type="file" class="hidden" />
-          <button type="button" id="btn-attach" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Joindre un fichier">📎</button>
-          <button type="button" id="btn-emoji" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Insérer un emoji">😊</button>
-          <button type="button" id="btn-voice" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Enregistrer un vocal">🎙️</button>
+          <button type="button" id="btn-attach" aria-label="Joindre un fichier" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Joindre un fichier">📎</button>
+          <button type="button" id="btn-emoji" aria-label="Insérer un emoji" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Insérer un emoji">😊</button>
+          <button type="button" id="btn-voice" aria-label="Enregistrer un message vocal" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Enregistrer un vocal">🎙️</button>
+          <label for="message-input" class="sr-only">Message</label>
           <input id="message-input" type="text" autocomplete="off" placeholder="Écrire un message (ou coller / déposer un fichier)..." class="flex-1 bg-transparent px-2 py-1.5 text-sm focus:outline-none" />
           <button type="submit" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition">Envoyer</button>
         </form>
@@ -172,23 +185,23 @@
   </div>
 
   <!-- Modal Nouveau Canal -->
-  <div id="modal-channel" class="hidden fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+  <div id="modal-channel" role="dialog" aria-modal="true" aria-labelledby="modal-channel-title" class="hidden fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
     <div class="bg-surface border border-theme rounded-2xl w-full max-w-md p-6 shadow-2xl">
-      <h3 class="font-semibold mb-4">Créer un canal</h3>
+      <h2 id="modal-channel-title" class="font-semibold mb-4">Créer un canal</h2>
       <form id="channel-form" class="space-y-4">
         <div>
-          <label class="block text-xs text-muted mb-1">Nom du canal</label>
+          <label for="chan-name" class="block text-xs text-muted mb-1">Nom du canal</label>
           <input id="chan-name" type="text" required placeholder="ex: infra-alertes" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2 text-sm" />
         </div>
         <div>
-          <label class="block text-xs text-muted mb-1">Visibilité</label>
+          <label for="chan-type" class="block text-xs text-muted mb-1">Visibilité</label>
           <select id="chan-type" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2 text-sm">
             <option value="public">Public (visible par tous)</option>
             <option value="private">Privé (sur sélection)</option>
           </select>
         </div>
         <div id="chan-members-box" class="hidden">
-          <label class="block text-xs text-muted mb-1">Membres autorisés</label>
+          <span class="block text-xs text-muted mb-1">Membres autorisés</span>
           <div id="chan-members-list" class="max-h-32 overflow-y-auto space-y-1.5 bg-input p-3 rounded-xl border border-theme text-sm"></div>
         </div>
         <div class="flex justify-end gap-2 pt-2">
@@ -199,20 +212,20 @@
     </div>
   </div>
 
-  <!-- Modal Profil (avec Statut, Mode Occupé + VIP, Absence auto) -->
-  <div id="modal-profile" class="hidden fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+  <!-- Modal Profil -->
+  <div id="modal-profile" role="dialog" aria-modal="true" aria-labelledby="modal-profile-title" class="hidden fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
     <div class="bg-surface border border-theme rounded-2xl w-full max-w-md p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
       <div class="flex justify-between items-center mb-4">
-        <h3 class="font-semibold">Mon profil</h3>
-        <button id="close-profile-modal" class="text-muted hover:opacity-80">✕</button>
+        <h2 id="modal-profile-title" class="font-semibold">Mon profil</h2>
+        <button id="close-profile-modal" aria-label="Fermer la fenêtre profil" class="text-muted hover:opacity-80">✕</button>
       </div>
       <form id="profile-form" class="space-y-3.5">
         <div>
-          <label class="block text-xs text-muted mb-1">Nom affiché</label>
+          <label for="prof-display" class="block text-xs text-muted mb-1">Nom affiché</label>
           <input id="prof-display" type="text" maxlength="40" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2 text-sm" />
         </div>
         <div>
-          <label class="block text-xs text-muted mb-1">Bio / Statut personnalisé</label>
+          <label for="prof-bio" class="block text-xs text-muted mb-1">Bio / Statut personnalisé</label>
           <input id="prof-bio" type="text" maxlength="200" placeholder="ex: Sysadmin • Disponible" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2 text-sm" />
         </div>
 
@@ -220,7 +233,7 @@
 
         <div class="grid grid-cols-2 gap-2.5">
           <div>
-            <label class="block text-xs text-muted mb-1">Statut de présence</label>
+            <label for="prof-status" class="block text-xs text-muted mb-1">Statut de présence</label>
             <select id="prof-status" class="w-full bg-input border border-theme rounded-xl px-3 py-2 text-sm">
               <option value="online">🟢 En ligne</option>
               <option value="away">🟠 Absent</option>
@@ -229,7 +242,7 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs text-muted mb-1">Absence automatique</label>
+            <label for="prof-auto-away" class="block text-xs text-muted mb-1">Absence automatique</label>
             <select id="prof-auto-away" class="w-full bg-input border border-theme rounded-xl px-3 py-2 text-sm">
               <option value="0">Désactivée</option>
               <option value="5">Après 5 min</option>
@@ -251,9 +264,11 @@
 
         <hr class="border-theme" />
         <p class="text-xs text-muted">Changer de mot de passe (optionnel)</p>
+        <label for="prof-cur-pwd" class="sr-only">Mot de passe actuel</label>
         <input id="prof-cur-pwd" type="password" placeholder="Mot de passe actuel" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2 text-sm" />
+        <label for="prof-new-pwd" class="sr-only">Nouveau mot de passe</label>
         <input id="prof-new-pwd" type="password" placeholder="Nouveau mot de passe (6 car. min)" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2 text-sm" />
-        <p id="prof-msg" class="text-xs hidden"></p>
+        <p id="prof-msg" role="status" class="text-xs hidden"></p>
         <div class="flex justify-end gap-2 pt-2">
           <button type="submit" class="px-4 py-2 text-xs btn-accent rounded-xl font-medium">Enregistrer</button>
         </div>
@@ -262,19 +277,19 @@
   </div>
 
   <!-- Modal Administration -->
-  <div id="modal-admin" class="hidden fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+  <div id="modal-admin" role="dialog" aria-modal="true" aria-labelledby="modal-admin-title" class="hidden fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
     <div class="bg-surface border border-theme rounded-2xl w-full max-w-2xl p-6 max-h-[85vh] flex flex-col shadow-2xl">
       <div class="flex justify-between items-center mb-4">
-        <h3 class="font-semibold">Administration</h3>
-        <button id="close-admin-modal" class="text-muted hover:opacity-80">✕</button>
+        <h2 id="modal-admin-title" class="font-semibold">Administration</h2>
+        <button id="close-admin-modal" aria-label="Fermer l'administration" class="text-muted hover:opacity-80">✕</button>
       </div>
 
-      <div class="flex gap-1 bg-input p-1 rounded-xl border border-theme mb-4 text-xs">
-        <button data-tab="members" class="admin-tab flex-1 py-1.5 rounded-lg font-medium">Membres & Backup</button>
-        <button data-tab="invites" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">Invitations</button>
-        <button data-tab="jitsi" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">Jitsi</button>
-        <button data-tab="wh-in" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">WH Entrants</button>
-        <button data-tab="wh-out" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">WH Sortants</button>
+      <div role="tablist" aria-label="Sections d'administration" class="flex gap-1 bg-input p-1 rounded-xl border border-theme mb-4 text-xs">
+        <button data-tab="members" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg font-medium">Membres & Backup</button>
+        <button data-tab="invites" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">Invitations</button>
+        <button data-tab="jitsi" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">Jitsi</button>
+        <button data-tab="wh-in" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">WH Entrants</button>
+        <button data-tab="wh-out" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">WH Sortants</button>
       </div>
 
       <div class="overflow-y-auto flex-1 space-y-4">
@@ -291,7 +306,9 @@
 
         <div id="admin-panel-invites" class="admin-panel hidden space-y-3">
           <form id="invite-form" class="flex gap-2">
+            <label for="inv-uses" class="sr-only">Utilisations max</label>
             <input id="inv-uses" type="number" min="0" value="1" class="w-24 bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
+            <label for="inv-hours" class="sr-only">Durée en heures</label>
             <input id="inv-hours" type="number" min="0" value="48" class="w-24 bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
             <button type="submit" class="flex-1 btn-accent rounded-xl text-xs font-medium">Générer un lien</button>
           </form>
@@ -302,17 +319,19 @@
         <div id="admin-panel-jitsi" class="admin-panel hidden space-y-3">
           <form id="jitsi-form" class="space-y-3">
             <div>
-              <label class="block text-xs text-muted mb-1">URL du serveur Jitsi Meet</label>
+              <label for="jitsi-url-input" class="block text-xs text-muted mb-1">URL du serveur Jitsi Meet</label>
               <input id="jitsi-url-input" type="url" required placeholder="https://meet.jit.si" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2 text-sm" />
             </div>
             <button type="submit" class="px-4 py-2 btn-accent rounded-xl text-xs font-medium">Sauvegarder</button>
-            <span id="jitsi-saved" class="text-xs text-accent ml-2 hidden">Enregistré !</span>
+            <span id="jitsi-saved" role="status" class="text-xs text-accent ml-2 hidden">Enregistré !</span>
           </form>
         </div>
 
         <div id="admin-panel-wh-in" class="admin-panel hidden space-y-3">
           <form id="wh-in-form" class="flex gap-2">
+            <label for="wh-in-name" class="sr-only">Nom du webhook entrant</label>
             <input id="wh-in-name" type="text" required placeholder="Nom (ex: Alertes n8n)" class="flex-1 bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
+            <label for="wh-in-channel" class="sr-only">Canal cible</label>
             <select id="wh-in-channel" class="bg-input border border-theme rounded-xl px-3 py-1.5 text-sm"></select>
             <button type="submit" class="px-4 py-1.5 btn-accent rounded-xl text-xs font-medium">Créer</button>
           </form>
@@ -321,10 +340,15 @@
 
         <div id="admin-panel-wh-out" class="admin-panel hidden space-y-3">
           <form id="wh-out-form" class="grid grid-cols-2 gap-2">
+            <label for="wh-out-name" class="sr-only">Nom du webhook sortant</label>
             <input id="wh-out-name" type="text" required placeholder="Nom (ex: Vers n8n)" class="bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
+            <label for="wh-out-channel" class="sr-only">Canal surveillé</label>
             <select id="wh-out-channel" class="bg-input border border-theme rounded-xl px-3 py-1.5 text-sm"></select>
+            <label for="wh-out-url" class="sr-only">URL cible</label>
             <input id="wh-out-url" type="url" required placeholder="https://n8n.domaine.fr/webhook/..." class="col-span-2 bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
+            <label for="wh-out-trigger" class="sr-only">Mot-clé déclencheur</label>
             <input id="wh-out-trigger" type="text" placeholder="Mot-clé début (optionnel)" class="bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
+            <label for="wh-out-secret" class="sr-only">Secret HMAC</label>
             <input id="wh-out-secret" type="text" placeholder="Secret HMAC (optionnel)" class="bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
             <button type="submit" class="col-span-2 py-2 btn-accent rounded-xl text-xs font-medium">Ajouter le webhook sortant</button>
           </form>
