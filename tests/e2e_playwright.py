@@ -8,7 +8,7 @@ from axe_playwright_python.sync_playwright import Axe
 from playwright.sync_api import sync_playwright
 
 PORT = 8011
-BASE_URL = f"http://127.0.0.1:{PORT}"
+BASE_URL = f"[http://127.0.0.1](http://127.0.0.1):{PORT}"
 
 
 def wait_server(url: str, timeout: float = 15.0):
@@ -64,20 +64,39 @@ def main():
             page.wait_for_selector("#app-view:not(.hidden)")
             assert page.inner_text("#current-channel-name").strip() == "général"
 
-            # 3. Envoi d'un message en temps réel via WebSocket
-            page.fill("#message-input", "Test E2E & Accessibilité OK")
+            # 3. Envoi d'un message Markdown (**gras** + `code`)
+            page.fill("#message-input", "Message **important** avec `systemctl status`")
             page.click("#message-form button[type='submit']")
-            page.wait_for_selector("text=Test E2E & Accessibilité OK")
+            page.wait_for_selector("strong:has-text('important')")
+            page.wait_for_selector("code:has-text('systemctl status')")
 
-            # 4. Audit accessibilité de l'interface principale (thème BoWiz)
+            # 4. Citation (réponse au message) + autocomplétion @mention
+            first_msg = page.locator("[data-msg-id]").first
+            first_msg.hover()
+            first_msg.locator("button[title='Répondre']").click()
+            page.wait_for_selector("#reply-banner:not(.hidden)")
+
+            page.fill("#message-input", "Salut @bo")
+            page.wait_for_selector("#mention-picker:not(.hidden)")
+            page.keyboard.press("Enter")
+            page.type("#message-input", "validé !")
+            page.click("#message-form button[type='submit']")
+            page.wait_for_selector("text=validé !")
+
+            # 5. Épinglage du premier message
+            first_msg.hover()
+            first_msg.locator("button.msg-pin-btn").click()
+            page.wait_for_selector("#pinned-bar:not(.hidden)")
+
+            # 6. Audit accessibilité de l'interface principale (thème BoWiz)
             assert_no_a11y_violations(axe, page, "Interface principale (BoWiz)")
 
-            # 5. Audit accessibilité du thème Clair
-            page.click("#btn-theme")  # Sombre
-            page.click("#btn-theme")  # Clair
+            # 7. Audit accessibilité du thème Clair
+            page.click("#btn-theme")
+            page.click("#btn-theme")
             assert_no_a11y_violations(axe, page, "Interface principale (Clair)")
 
-            # 6. Audit accessibilité de la modale Profil
+            # 8. Audit accessibilité de la modale Profil (avec section 2FA)
             page.click("#btn-profile")
             page.wait_for_selector("#modal-profile:not(.hidden)")
             assert_no_a11y_violations(axe, page, "Modale Profil")

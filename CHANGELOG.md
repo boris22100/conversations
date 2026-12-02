@@ -2,6 +2,14 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.5.0] - 2026-12-02
+
+### Ajouté
+- **Authentification à deux facteurs (2FA TOTP)** : implémentation RFC 6238 native sans dépendance externe (`app/totp.py`) avec génération de QR code SVG 100 % local, 8 codes de secours hachés à usage unique, validation lors de la connexion et réinitialisation par un administrateur.
+- **Réponses en citation (`reply_to_id`)** : possibilité de citer un message précis (`↩️`), bandeau d'aperçu au-dessus de la saisie, défilement rapide vers le message parent et gestion du marqueur *Message supprimé*.
+- **Markdown léger 100 % local** : prise en charge des blocs de code multi-lignes avec bouton *Copier*, du code en ligne, du **gras** et de l'*italique* sans bibliothèque tierce.
+- **Recherche FTS5 paginée & E2E** : filtre par canal et pagination (`offset`, `X-Has-More`) sur `/api/search`, ainsi que tests Playwright étendus (Markdown, citations, `@mentions`, épinglage).
+
 ## [0.4.2] - 2026-12-02
 
 ### Corrigé & Sécurisé

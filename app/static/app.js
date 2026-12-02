@@ -33,6 +33,9 @@ const state = {
   mentionCandidates: [],
   mentionIndex: 0,
   mentionStart: -1,
+  replyTo: null,
+  searchOffset: 0,
+  searchScope: "all",
   loadingMore: false,
   unread: {},
   ws: null,
@@ -136,22 +139,63 @@ function isMentionedIn(text) {
   return new RegExp(`(?<![a-zA-Z0-9._-])@${escapedUser}(?![a-zA-Z0-9._-])`, "i").test(text);
 }
 
+window.copyCodeBlock = async (btn) => {
+  const codeEl = btn.closest("div")?.parentElement?.querySelector("code");
+  if (!codeEl) return;
+  try {
+    await navigator.clipboard.writeText(codeEl.textContent || "");
+    const old = btn.textContent;
+    btn.textContent = "Copié !";
+    setTimeout(() => (btn.textContent = old), 1500);
+  } catch {}
+};
+
 function formatMessageText(text) {
-  const escaped = escapeHtml(text);
-  const withLinks = escaped.replace(/(https?:\/\/[^\s]+)/g, (url) => {
+  const codeBlocks = [];
+  const inlineCodes = [];
+
+  // 1. Extraction des blocs ```code```
+  let working = String(text).replace(/```(?:[a-zA-Z0-9_-]+)?\n?([\s\S]*?)```/g, (_, code) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(
+      `<div class="my-1.5 rounded-xl bg-app/90 border border-theme overflow-hidden">` +
+        `<div class="flex items-center justify-between px-3 py-1 bg-elevated/70 border-b border-theme text-[10px] text-muted">` +
+        `<span>Code</span><button type="button" onclick="copyCodeBlock(this)" class="hover:text-accent font-medium">Copier</button></div>` +
+        `<pre class="p-2.5 text-xs font-mono overflow-x-auto leading-relaxed"><code>${escapeHtml(code.replace(/\n$/, ""))}</code></pre></div>`
+    );
+    return `\x00CB${idx}\x00`;
+  });
+
+  // 2. Extraction du code en ligne `cmd`
+  working = working.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push(`<code class="px-1.5 py-0.5 rounded bg-input border border-theme font-mono text-xs">${escapeHtml(code)}</code>`);
+    return `\x00IC${idx}\x00`;
+  });
+
+  // 3. Échappement HTML strict + liens + @mentions + **gras** + *italique*
+  let html = escapeHtml(working).replace(/(https?:\/\/[^\s<]+)/g, (url) => {
     if (url.includes("/conv-")) {
       return `<a href="${url}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 ml-1 px-3 py-0.5 btn-accent rounded-full text-xs font-medium">Rejoindre la visio ↗</a>`;
     }
     return `<a href="${url}" target="_blank" rel="noopener" class="text-accent underline hover:opacity-80">${url}</a>`;
   });
+
   const myUsername = (state.me?.username || "").toLowerCase();
-  return withLinks.replace(/(^|[\s(>])@([a-zA-Z0-9._-]{3,24})/g, (match, prefix, handle) => {
+  html = html.replace(/(^|[\s(>])@([a-zA-Z0-9._-]{3,24})/g, (match, prefix, handle) => {
     const isMe = handle.toLowerCase() === myUsername;
     const cls = isMe
       ? "bg-emerald-500/20 border border-emerald-500/40 font-semibold px-1.5 py-0.5 rounded-md"
       : "text-accent font-medium";
     return `${prefix}<span class="${cls}">@${handle}</span>`;
   });
+
+  html = html.replace(/\*\*([^\s*][^*]*?)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/(?<!\*)\*([^\s*][^*]*?)\*(?!\*)/g, "<em>$1</em>");
+
+  html = html.replace(/\x00IC(\d+)\x00/g, (_, i) => inlineCodes[Number(i)] || "");
+  html = html.replace(/\x00CB(\d+)\x00/g, (_, i) => codeBlocks[Number(i)] || "");
+  return html;
 }
 
 async function api(path, options = {}) {
@@ -213,14 +257,22 @@ $("auth-form").onsubmit = async (e) => {
   $("auth-error").classList.add("hidden");
   const endpoint = state.authMode === "register" ? "/api/auth/register" : "/api/auth/login";
   try {
-    state.me = await api(endpoint, {
+    const res = await api(endpoint, {
       method: "POST",
       body: JSON.stringify({
         username: $("auth-username").value,
         password: $("auth-password").value,
         invite_code: $("auth-invite").value || null,
+        totp_code: $("auth-totp")?.value || null,
       }),
     });
+    if (res.requires_2fa) {
+      $("totp-field").classList.remove("hidden");
+      $("auth-submit").textContent = "Vérifier le code 2FA";
+      $("auth-totp").focus();
+      return;
+    }
+    state.me = res;
     history.replaceState({}, "", "/");
     showApp();
   } catch (err) {
@@ -413,7 +465,22 @@ async function loadOlderMessages() {
   }
 }
 
+window.replyToMessage = (msgId, username, preview) => {
+  state.replyTo = { id: msgId, username, content: preview || "📎 Pièce jointe" };
+  $("reply-target-author").textContent = username;
+  $("reply-target-text").textContent = state.replyTo.content.replace(/\s+/g, " ").slice(0, 90);
+  $("reply-banner").classList.remove("hidden");
+  $("message-input").focus();
+};
+
+function clearReplyTarget() {
+  state.replyTo = null;
+  if ($("reply-banner")) $("reply-banner").classList.add("hidden");
+}
+if ($("btn-cancel-reply")) $("btn-cancel-reply").onclick = clearReplyTarget;
+
 async function selectChannel(channel) {
+  clearReplyTarget();
   state.currentChannel = channel;
   state.unread[channel.id] = 0;
   $("current-channel-prefix").textContent = channel.type === "dm" ? "@" : channel.type === "private" ? "🔒" : "#";
@@ -550,6 +617,7 @@ function buildMessageElement(msg) {
   div.innerHTML = `
     <div class="hidden group-hover:flex absolute right-3 -top-3 bg-surface border border-theme rounded-full px-1.5 py-0.5 gap-0.5 shadow-lg">
       ${QUICK_REACTIONS.map((e) => `<button aria-label="Réagir avec ${e}" title="Réagir avec ${e}" onclick="toggleReaction(${msg.id}, '${e}')" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
+      <button aria-label="Répondre au message" onclick="replyToMessage(${msg.id}, ${JSON.stringify(msg.username).replace(/"/g, "&quot;")}, ${JSON.stringify(msg.content || "").replace(/"/g, "&quot;")})" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Répondre">↩️</button>
       <button aria-label="${msg.pinned ? "Désépingler le message" : "Épingler le message"}" onclick="togglePin(${msg.id})" class="msg-pin-btn item-hover rounded-full px-1.5 py-0.5 text-xs ${msg.pinned ? "text-amber-400" : ""}" title="${msg.pinned ? "Désépingler" : "Épingler"}">📌</button>
       ${canEdit ? `<button aria-label="Modifier le message" onclick="editMessage(${msg.id})" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Modifier">✏️</button>` : ""}
       ${canDelete ? `<button aria-label="Supprimer le message" onclick="deleteMessage(${msg.id})" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
@@ -565,7 +633,12 @@ function buildMessageElement(msg) {
         <span class="msg-edited text-[10px] text-muted italic ${msg.edited_at ? "" : "hidden"}">(modifié)</span>
         <span class="msg-pin-badge text-[10px] text-amber-400 font-medium ${msg.pinned ? "" : "hidden"}">📌 Épinglé</span>
       </div>
-      ${msg.content ? `<p class="msg-content text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</p>` : ""}
+      ${msg.reply_to
+        ? msg.reply_to.deleted
+          ? `<div class="border-l-2 border-theme bg-input/50 rounded-r-xl px-2.5 py-1 my-1 text-xs italic text-muted">↩️ Message supprimé</div>`
+          : `<button type="button" onclick="scrollToMessage(${msg.reply_to.id})" class="block w-full text-left border-l-2 border-emerald-500/70 bg-input/70 hover:opacity-85 rounded-r-xl px-2.5 py-1 my-1 text-xs truncate"><span class="font-semibold text-accent">↩️ ${escapeHtml(msg.reply_to.username)}</span> : <span class="text-muted">${escapeHtml((msg.reply_to.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 100))}</span></button>`
+        : ""}
+      ${msg.content ? `<div class="msg-content text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</div>` : ""}
       ${renderAttachments(msg.attachments)}
       <div class="reactions-bar flex flex-wrap gap-1.5 mt-1.5">${renderReactionsHtml(msg.id, msg.reactions)}</div>
     </div>`;
@@ -668,8 +741,11 @@ $("message-form").onsubmit = (e) => {
   e.preventDefault();
   const content = $("message-input").value.trim();
   if (!content || !state.currentChannel || state.ws?.readyState !== WebSocket.OPEN) return;
-  state.ws.send(JSON.stringify({ type: "message", channel_id: state.currentChannel.id, content }));
+  const payload = { type: "message", channel_id: state.currentChannel.id, content };
+  if (state.replyTo) payload.reply_to_id = state.replyTo.id;
+  state.ws.send(JSON.stringify(payload));
   $("message-input").value = "";
+  clearReplyTarget();
 };
 
 async function uploadFile(file, isVoice = false) {
@@ -733,23 +809,78 @@ function initEmojiPicker() {
 $("btn-emoji").onclick = () => $("emoji-picker").classList.toggle("hidden");
 
 let searchTimer = null;
-$("search-input").oninput = (e) => {
-  clearTimeout(searchTimer);
-  const q = e.target.value.trim();
+async function runSearch(append = false) {
+  const q = $("search-input").value.trim();
   const box = $("search-results");
-  if (!q) { box.classList.add("hidden"); return; }
-  searchTimer = setTimeout(async () => {
-    const results = await api(`/api/search?q=${encodeURIComponent(q)}`);
-    box.classList.remove("hidden");
-    box.innerHTML = results.length ? "" : `<p class="text-xs text-muted p-2">Aucun résultat.</p>`;
-    results.forEach((r) => {
-      const btn = document.createElement("button");
-      btn.className = "w-full text-left p-2.5 item-hover rounded-xl transition";
-      btn.innerHTML = `<div class="flex justify-between text-[11px] text-muted"><span class="font-medium text-accent">${escapeHtml(r.username)} • #${escapeHtml(r.channel_name)}</span><span>${new Date(r.created_at + "Z").toLocaleDateString("fr-FR")}</span></div><p class="text-xs truncate mt-0.5">${escapeHtml(r.content)}</p>`;
-      btn.onclick = async () => { const ch = state.channels.find((c) => c.id === r.channel_id); if (ch) await selectChannel(ch); box.classList.add("hidden"); };
-      box.appendChild(btn);
+  if (!q) {
+    box.classList.add("hidden");
+    return;
+  }
+  if (!append) state.searchOffset = 0;
+  const params = new URLSearchParams({ q, limit: "15", offset: String(state.searchOffset) });
+  if (state.searchScope === "current" && state.currentChannel) {
+    params.set("channel_id", String(state.currentChannel.id));
+  }
+  const res = await fetch(`/api/search?${params.toString()}`);
+  const results = await res.json().catch(() => []);
+  const hasMore = res.headers.get("X-Has-More") === "true";
+
+  box.classList.remove("hidden");
+  if (!append) {
+    box.innerHTML = `
+      <div class="flex items-center justify-between gap-1 px-2 py-1 border-b border-theme text-[11px]">
+        <span class="text-muted">Périmètre :</span>
+        <div class="flex gap-1">
+          <button type="button" data-scope="all" class="search-scope-btn px-2 py-0.5 rounded-lg ${state.searchScope === "all" ? "item-active font-medium" : "text-muted"}">Tous</button>
+          <button type="button" data-scope="current" class="search-scope-btn px-2 py-0.5 rounded-lg ${state.searchScope === "current" ? "item-active font-medium" : "text-muted"}">Ce canal</button>
+        </div>
+      </div>
+      <div id="search-items-list" class="space-y-1 pt-1"></div>`;
+    box.querySelectorAll(".search-scope-btn").forEach((b) => {
+      b.onclick = () => {
+        state.searchScope = b.dataset.scope;
+        runSearch(false);
+      };
     });
-  }, 250);
+  }
+
+  const list = $("search-items-list");
+  const oldMore = $("btn-search-more");
+  if (oldMore) oldMore.remove();
+
+  if (!append && !results.length) {
+    list.innerHTML = `<p class="text-xs text-muted p-2">Aucun résultat.</p>`;
+    return;
+  }
+
+  results.forEach((r) => {
+    const btn = document.createElement("button");
+    btn.className = "w-full text-left p-2.5 item-hover rounded-xl transition";
+    btn.innerHTML = `<div class="flex justify-between text-[11px] text-muted"><span class="font-medium text-accent">${escapeHtml(r.username)} • #${escapeHtml(r.channel_name)}</span><span>${new Date(r.created_at + "Z").toLocaleDateString("fr-FR")}</span></div><p class="text-xs truncate mt-0.5">${escapeHtml(r.content)}</p>`;
+    btn.onclick = async () => {
+      const ch = state.channels.find((c) => c.id === r.channel_id);
+      if (ch) await selectChannel(ch);
+      scrollToMessage(r.id);
+      box.classList.add("hidden");
+    };
+    list.appendChild(btn);
+  });
+
+  state.searchOffset += results.length;
+  if (hasMore) {
+    const moreBtn = document.createElement("button");
+    moreBtn.id = "btn-search-more";
+    moreBtn.type = "button";
+    moreBtn.className = "w-full py-1.5 text-xs text-accent font-medium bg-elevated/70 hover:opacity-85 rounded-xl mt-1";
+    moreBtn.textContent = "Voir plus de résultats";
+    moreBtn.onclick = () => runSearch(true);
+    list.appendChild(moreBtn);
+  }
+}
+
+$("search-input").oninput = () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => runSearch(false), 250);
 };
 
 let lastTyping = 0;
@@ -802,7 +933,73 @@ $("btn-profile").onclick = () => {
         .join("")
     : `<p class="text-muted text-[11px]">Aucun autre membre pour le moment.</p>`;
 
+  refreshProfile2FAUI();
   $("modal-profile").classList.remove("hidden");
+};
+
+function refreshProfile2FAUI() {
+  const enabled = Boolean(state.me?.totp_enabled);
+  const badge = $("prof-2fa-badge");
+  if (!badge) return;
+  badge.textContent = enabled ? "Activé" : "Désactivé";
+  badge.className = enabled
+    ? "text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-accent font-medium"
+    : "text-[11px] px-2 py-0.5 rounded-full bg-elevated text-muted";
+  $("prof-2fa-off-box").classList.toggle("hidden", enabled);
+  $("prof-2fa-on-box").classList.toggle("hidden", !enabled);
+  $("prof-2fa-setup-area").classList.add("hidden");
+  $("prof-2fa-backup-box").classList.add("hidden");
+  $("prof-2fa-code").value = "";
+  $("prof-2fa-disable-pwd").value = "";
+}
+
+$("btn-2fa-setup").onclick = async () => {
+  const msg = $("prof-msg");
+  try {
+    const data = await api("/api/profile/2fa/setup", { method: "POST" });
+    $("prof-2fa-qr").innerHTML = data.qr_svg;
+    $("prof-2fa-secret").textContent = data.secret;
+    $("prof-2fa-setup-area").classList.remove("hidden");
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "text-xs text-rose-400";
+  }
+};
+
+$("btn-2fa-verify").onclick = async () => {
+  const msg = $("prof-msg");
+  try {
+    const data = await api("/api/profile/2fa/verify", {
+      method: "POST",
+      body: JSON.stringify({ code: $("prof-2fa-code").value }),
+    });
+    state.me.totp_enabled = true;
+    refreshProfile2FAUI();
+    $("prof-2fa-backup-list").textContent = (data.backup_codes || []).join("\n");
+    $("prof-2fa-backup-box").classList.remove("hidden");
+    msg.textContent = "Authentification 2FA activée.";
+    msg.className = "text-xs text-accent";
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "text-xs text-rose-400";
+  }
+};
+
+$("btn-2fa-disable").onclick = async () => {
+  const msg = $("prof-msg");
+  try {
+    await api("/api/profile/2fa/disable", {
+      method: "POST",
+      body: JSON.stringify({ password: $("prof-2fa-disable-pwd").value }),
+    });
+    state.me.totp_enabled = false;
+    refreshProfile2FAUI();
+    msg.textContent = "Authentification 2FA désactivée.";
+    msg.className = "text-xs text-accent";
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "text-xs text-rose-400";
+  }
 };
 $("close-profile-modal").onclick = () => $("modal-profile").classList.add("hidden");
 
@@ -923,8 +1120,18 @@ async function loadAdminData() {
     const isMe = u.id === state.me.id;
     const div = document.createElement("div");
     div.className = "flex items-center justify-between gap-2 bg-input border border-theme rounded-xl p-3";
-    div.innerHTML = `<div class="truncate"><div class="text-xs font-medium">${escapeHtml(u.display_name || u.username)} <span class="text-muted">(@${escapeHtml(u.username)})</span></div><div class="text-[11px] text-muted">${u.role === "admin" ? "Administrateur" : "Membre"}</div></div>${isMe ? `<span class="text-[11px] text-muted">Toi</span>` : `<div class="flex gap-1.5 shrink-0"><button class="role-btn px-2.5 py-1 text-xs bg-elevated rounded-lg">${u.role === "admin" ? "Rétrograder" : "Passer admin"}</button><button class="del-btn px-2.5 py-1 text-xs bg-rose-500/15 text-rose-400 rounded-lg">Suppr.</button></div>`}`;
+    const badge2fa = u.totp_enabled ? `<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-accent font-semibold">2FA</span>` : "";
+    const reset2faBtn = !isMe && u.totp_enabled ? `<button class="reset-2fa-btn px-2.5 py-1 text-xs bg-amber-500/15 text-amber-400 rounded-lg" title="Réinitialiser le 2FA">Reset 2FA</button>` : "";
+    div.innerHTML = `<div class="truncate"><div class="text-xs font-medium">${escapeHtml(u.display_name || u.username)} <span class="text-muted">(@${escapeHtml(u.username)})</span>${badge2fa}</div><div class="text-[11px] text-muted">${u.role === "admin" ? "Administrateur" : "Membre"}</div></div>${isMe ? `<span class="text-[11px] text-muted">Toi</span>` : `<div class="flex gap-1.5 shrink-0">${reset2faBtn}<button class="role-btn px-2.5 py-1 text-xs bg-elevated rounded-lg">${u.role === "admin" ? "Rétrograder" : "Passer admin"}</button><button class="del-btn px-2.5 py-1 text-xs bg-rose-500/15 text-rose-400 rounded-lg">Suppr.</button></div>`}`;
     if (!isMe) {
+      const r2fa = div.querySelector(".reset-2fa-btn");
+      if (r2fa) {
+        r2fa.onclick = async () => {
+          if (!confirm(`Réinitialiser le 2FA de ${u.username} ?`)) return;
+          await api(`/api/admin/users/${u.id}/2fa`, { method: "DELETE" });
+          loadAdminData();
+        };
+      }
       div.querySelector(".role-btn").onclick = async () => { await api(`/api/admin/users/${u.id}/role`, { method: "PATCH", body: JSON.stringify({ role: u.role === "admin" ? "member" : "admin" }) }); loadAdminData(); };
       div.querySelector(".del-btn").onclick = async () => { if (!confirm(`Supprimer le compte ${u.username} ?`)) return; await api(`/api/admin/users/${u.id}`, { method: "DELETE" }); loadAdminData(); };
     }
@@ -1052,6 +1259,7 @@ document.addEventListener("keydown", (e) => {
   const picker = $("emoji-picker");
   if (picker && !picker.classList.contains("hidden")) picker.classList.add("hidden");
   hideMentionPicker();
+  clearReplyTarget();
 });
 
 function hideMentionPicker() {

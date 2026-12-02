@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Conversations v0.4.2</title>
+  <title>Conversations v0.5.0</title>
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v0.4.2</span>
+            <span class="text-xs font-mono text-muted">v0.5.0</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -44,6 +44,10 @@
           <label for="auth-invite" class="block text-xs text-muted mb-1">Code d'invitation</label>
           <input id="auth-invite" type="text" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
         </div>
+        <div id="totp-field" class="hidden">
+          <label for="auth-totp" class="block text-xs text-muted mb-1">Code 2FA (6 chiffres ou code de secours)</label>
+          <input id="auth-totp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="16" placeholder="123456 ou XXXX-XXXX" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2.5 text-sm font-mono tracking-wider focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
+        </div>
         <p id="auth-error" role="alert" class="text-xs text-rose-400 hidden"></p>
         <button type="submit" id="auth-submit" class="w-full btn-accent font-medium py-2.5 rounded-xl text-sm transition shadow-md">
           Se connecter
@@ -61,7 +65,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v0.4.2</span>
+            <span class="text-[11px] font-mono text-muted">v0.5.0</span>
           </div>
         </div>
         <span id="ws-status" role="status" aria-label="Statut temps réel connecté" class="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Connecté"></span>
@@ -158,6 +162,11 @@
             <button type="button" id="btn-voice-cancel" class="px-3 py-1 bg-elevated rounded-full">Annuler</button>
             <button type="button" id="btn-voice-send" class="px-3 py-1 btn-accent rounded-full font-medium">Envoyer</button>
           </div>
+        </div>
+
+        <div id="reply-banner" class="hidden mb-2 flex items-center justify-between gap-2 bg-input border-l-4 border-emerald-500 rounded-r-xl px-3 py-1.5 text-xs">
+          <div class="truncate"><span class="text-muted">↩️ Réponse à </span><strong id="reply-target-author" class="text-accent"></strong> : <span id="reply-target-text" class="text-muted"></span></div>
+          <button type="button" id="btn-cancel-reply" aria-label="Annuler la réponse" class="text-muted hover:text-rose-400 px-1.5">✕</button>
         </div>
 
         <form id="message-form" class="flex items-center gap-2 bg-input border border-theme rounded-2xl p-1.5 pl-2.5 focus-within:ring-2 focus-within:ring-emerald-500/40 transition">
@@ -263,6 +272,43 @@
             <span class="text-[10px] text-muted">Notifs autorisées en Occupé</span>
           </div>
           <div id="prof-vip-list" class="max-h-28 overflow-y-auto space-y-1 text-xs"></div>
+        </div>
+
+        <hr class="border-theme" />
+        <div class="bg-input border border-theme rounded-xl p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-medium">Sécurité 2FA (TOTP)</span>
+            <span id="prof-2fa-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-elevated text-muted">Désactivé</span>
+          </div>
+          <div id="prof-2fa-off-box" class="space-y-2">
+            <button type="button" id="btn-2fa-setup" class="px-3 py-1.5 btn-accent rounded-xl text-xs font-medium">Activer le 2FA</button>
+            <div id="prof-2fa-setup-area" class="hidden space-y-2 pt-1">
+              <p class="text-[11px] text-muted">Scanne ce QR code avec FreeOTP, Aegis ou Bitwarden, puis saisis le code à 6 chiffres :</p>
+              <div class="flex items-center gap-3">
+                <div id="prof-2fa-qr" class="bg-white p-1.5 rounded-xl shrink-0"></div>
+                <div class="min-w-0 space-y-1">
+                  <div class="text-[10px] text-muted">Clé manuelle :</div>
+                  <code id="prof-2fa-secret" class="block text-[11px] font-mono break-all bg-surface border border-theme rounded-lg p-1.5"></code>
+                </div>
+              </div>
+              <div class="flex gap-2">
+                <label for="prof-2fa-code" class="sr-only">Code 2FA à 6 chiffres</label>
+                <input id="prof-2fa-code" type="text" inputmode="numeric" maxlength="6" placeholder="Code à 6 chiffres" class="flex-1 bg-surface border border-theme rounded-xl px-3 py-1.5 text-xs font-mono" />
+                <button type="button" id="btn-2fa-verify" class="px-3 py-1.5 btn-accent rounded-xl text-xs font-medium">Confirmer</button>
+              </div>
+            </div>
+          </div>
+          <div id="prof-2fa-backup-box" class="hidden bg-surface border border-emerald-500/40 rounded-xl p-2.5 space-y-1">
+            <div class="text-[11px] font-semibold text-accent">Codes de secours (à conserver précieusement) :</div>
+            <pre id="prof-2fa-backup-list" class="text-[11px] font-mono grid grid-cols-2 gap-1"></pre>
+          </div>
+          <div id="prof-2fa-on-box" class="hidden space-y-2">
+            <div class="flex gap-2">
+              <label for="prof-2fa-disable-pwd" class="sr-only">Mot de passe pour désactiver le 2FA</label>
+              <input id="prof-2fa-disable-pwd" type="password" placeholder="Mot de passe actuel" class="flex-1 bg-surface border border-theme rounded-xl px-3 py-1.5 text-xs" />
+              <button type="button" id="btn-2fa-disable" class="px-3 py-1.5 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 rounded-xl text-xs font-medium">Désactiver</button>
+            </div>
+          </div>
         </div>
 
         <hr class="border-theme" />

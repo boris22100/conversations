@@ -307,3 +307,116 @@ def test_pin_and_unpin_messages():
         assert r_unpin.json()["pinned"] is False
         assert admin_client.get(f"/api/channels/{priv_id}/pins").json() == []
 
+def test_2fa_totp_backup_codes_and_admin_reset():
+    import time
+    from app.totp import _hotp
+
+    with TestClient(app) as admin_client, TestClient(app) as user_client:
+        admin_client.post("/api/auth/login", json={"username": "admin", "password": "password123"})
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+        r_reg = user_client.post(
+            "/api/auth/register",
+            json={"username": "totpuser", "password": "password123", "invite_code": inv},
+        )
+        assert r_reg.status_code == 200
+        uid = r_reg.json()["id"]
+
+        # 1. Initialisation 2FA -> secret + SVG local
+        setup_res = user_client.post("/api/profile/2fa/setup")
+        assert setup_res.status_code == 200
+        secret = setup_res.json()["secret"]
+        assert "<svg" in setup_res.json()["qr_svg"]
+
+        # 2. Activation avec code TOTP valide -> 8 codes de secours
+        valid_code = _hotp(secret, int(time.time()) // 30)
+        ver_res = user_client.post("/api/profile/2fa/verify", json={"code": valid_code})
+        assert ver_res.status_code == 200
+        backup_codes = ver_res.json()["backup_codes"]
+        assert len(backup_codes) == 8
+
+        # 3. Déconnexion puis tentative de connexion sans code -> requires_2fa: True
+        user_client.post("/api/auth/logout")
+        step1 = user_client.post("/api/auth/login", json={"username": "totpuser", "password": "password123"})
+        assert step1.status_code == 200
+        assert step1.json().get("requires_2fa") is True
+
+        # 4. Mauvais code -> 401
+        bad = user_client.post(
+            "/api/auth/login",
+            json={"username": "totpuser", "password": "password123", "totp_code": "000000"},
+        )
+        assert bad.status_code == 401
+
+        # 5. Connexion avec un code de secours à usage unique -> 200, puis réutilisation -> 401
+        used_backup = backup_codes[0]
+        ok_backup = user_client.post(
+            "/api/auth/login",
+            json={"username": "totpuser", "password": "password123", "totp_code": used_backup},
+        )
+        assert ok_backup.status_code == 200
+        assert ok_backup.json()["totp_enabled"] is True
+
+        user_client.post("/api/auth/logout")
+        replay_backup = user_client.post(
+            "/api/auth/login",
+            json={"username": "totpuser", "password": "password123", "totp_code": used_backup},
+        )
+        assert replay_backup.status_code == 401
+
+        # 6. Réinitialisation 2FA par l'administrateur -> connexion directe restaurée
+        assert admin_client.delete(f"/api/admin/users/{uid}/2fa").status_code == 200
+        direct = user_client.post("/api/auth/login", json={"username": "totpuser", "password": "password123"})
+        assert direct.status_code == 200
+        assert direct.json()["totp_enabled"] is False
+
+
+def test_reply_quote_and_paginated_search():
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "password123"})
+        ch_id = client.post("/api/channels", json={"name": "quotes-search", "type": "public", "member_ids": []}).json()["id"]
+
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+            ws.send_json({"type": "message", "channel_id": ch_id, "content": "Message parent uniquealpha"})
+            ev1 = ws.receive_json()
+            while ev1.get("type") != "message":
+                ev1 = ws.receive_json()
+            parent_id = ev1["message"]["id"]
+
+            ws.send_json(
+                {
+                    "type": "message",
+                    "channel_id": ch_id,
+                    "content": "Réponse citée uniquealpha",
+                    "reply_to_id": parent_id,
+                }
+            )
+            ev2 = ws.receive_json()
+            while ev2.get("type") != "message":
+                ev2 = ws.receive_json()
+            reply_id = ev2["message"]["id"]
+            assert ev2["message"]["reply_to"]["id"] == parent_id
+
+        # Vérification via GET /messages
+        msgs = client.get(f"/api/channels/{ch_id}/messages").json()
+        rep = next(m for m in msgs if m["id"] == reply_id)
+        assert rep["reply_to"]["content"] == "Message parent uniquealpha"
+        assert rep["reply_to"]["deleted"] is False
+
+        # Pagination de la recherche FTS5 + filtre canal
+        s1 = client.get("/api/search", params={"q": "uniquealpha", "channel_id": ch_id, "limit": 1, "offset": 0})
+        assert s1.status_code == 200
+        assert s1.headers.get("X-Has-More") == "true"
+        assert len(s1.json()) == 1
+
+        s2 = client.get("/api/search", params={"q": "uniquealpha", "channel_id": ch_id, "limit": 1, "offset": 1})
+        assert s2.status_code == 200
+        assert s2.headers.get("X-Has-More") == "false"
+        assert len(s2.json()) == 1
+
+        # Suppression du message parent -> la réponse conserve un marqueur deleted=True
+        assert client.delete(f"/api/messages/{parent_id}").status_code == 200
+        msgs_after = client.get(f"/api/channels/{ch_id}/messages").json()
+        rep_after = next(m for m in msgs_after if m["id"] == reply_id)
+        assert rep_after["reply_to"]["deleted"] is True
+

@@ -37,6 +37,14 @@ from .auth import (
 from .database import AVATAR_DIR, DB_PATH, UPLOAD_DIR, get_db, init_db
 from .icons import ensure_pwa_icons
 from .push import dispatch_web_push, ensure_vapid_keys, extract_mentions, get_vapid_public_key
+from .totp import (
+    generate_backup_codes,
+    generate_totp_secret,
+    get_totp_uri,
+    hash_backup_code,
+    render_qr_svg,
+    verify_totp_code,
+)
 from .ws import manager
 
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "25")) * 1024 * 1024
@@ -51,7 +59,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.4.2", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.5.0", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -61,6 +69,15 @@ class AuthPayload(BaseModel):
     username: str
     password: str
     invite_code: str | None = None
+    totp_code: str | None = None
+
+
+class TotpVerifyPayload(BaseModel):
+    code: str
+
+
+class TotpDisablePayload(BaseModel):
+    password: str
 
 
 class ProfileUpdate(BaseModel):
@@ -319,10 +336,47 @@ async def enrich_messages(db, rows: list[dict]) -> list[dict]:
         for u in await u_cur.fetchall():
             avatar_map[u["id"]] = format_avatar_url(u["avatar"])
 
+    reply_ids = sorted({int(r["reply_to_id"]) for r in rows if r.get("reply_to_id")})
+    reply_map: dict[int, dict] = {}
+    if reply_ids:
+        r_ph = ",".join("?" * len(reply_ids))
+        r_cur = await db.execute(
+            f"""
+            SELECT m.id, m.channel_id, m.content,
+                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username
+            FROM messages m
+            JOIN users u ON u.id = m.user_id
+            WHERE m.id IN ({r_ph})
+            """,
+            reply_ids,
+        )
+        for p_msg in await r_cur.fetchall():
+            reply_map[p_msg["id"]] = {
+                "id": p_msg["id"],
+                "channel_id": p_msg["channel_id"],
+                "username": p_msg["username"],
+                "content": p_msg["content"],
+                "deleted": False,
+            }
+
     for row in rows:
         row["attachments"] = att_map.get(row["id"], [])
         row["reactions"] = react_map.get(row["id"], {})
         row["avatar_url"] = "" if row.get("is_webhook") else avatar_map.get(row["user_id"], "")
+        rid = row.get("reply_to_id")
+        if rid:
+            parent = reply_map.get(int(rid))
+            if parent and parent["channel_id"] == row["channel_id"]:
+                row["reply_to"] = {
+                    "id": parent["id"],
+                    "username": parent["username"],
+                    "content": parent["content"],
+                    "deleted": False,
+                }
+            else:
+                row["reply_to"] = {"id": int(rid), "username": "", "content": "Message supprimé", "deleted": True}
+        else:
+            row["reply_to"] = None
     return rows
 
 
@@ -536,12 +590,35 @@ async def login(payload: AuthPayload, request: Request, response: Response):
     db = await get_db()
     try:
         cur = await db.execute(
-            "SELECT id, username, display_name, bio, avatar, status, auto_away_minutes, vip_user_ids, password_hash, role FROM users WHERE username = ?",
+            "SELECT id, username, display_name, bio, avatar, status, auto_away_minutes, vip_user_ids, totp_secret, totp_enabled, totp_backup_codes, password_hash, role FROM users WHERE username = ?",
             (payload.username.strip(),),
         )
         user = await cur.fetchone()
         if not user or not verify_password(payload.password, user["password_hash"]):
             raise HTTPException(401, "Identifiants incorrects.")
+
+        if user["totp_enabled"]:
+            code_in = (payload.totp_code or "").strip()
+            if not code_in:
+                return {"requires_2fa": True, "username": user["username"]}
+            valid_totp = verify_totp_code(user["totp_secret"], code_in)
+            if not valid_totp:
+                try:
+                    hashes = json.loads(user["totp_backup_codes"] or "[]")
+                except Exception:
+                    hashes = []
+                cand_hash = hash_backup_code(user["id"], code_in)
+                if cand_hash in hashes:
+                    hashes.remove(cand_hash)
+                    await db.execute(
+                        "UPDATE users SET totp_backup_codes = ? WHERE id = ?",
+                        (json.dumps(hashes), user["id"]),
+                    )
+                    await db.commit()
+                    valid_totp = True
+            if not valid_totp:
+                raise HTTPException(401, "Code 2FA ou code de secours invalide.")
+
         token = create_token(user["id"], user["username"], user["role"])
         set_auth_cookie(response, token)
         return {
@@ -554,6 +631,7 @@ async def login(payload: AuthPayload, request: Request, response: Response):
             "status": user["status"],
             "auto_away_minutes": user["auto_away_minutes"],
             "vip_user_ids": parse_vip_ids(user["vip_user_ids"]),
+            "totp_enabled": bool(user["totp_enabled"]),
         }
     finally:
         await db.close()
@@ -570,7 +648,7 @@ async def me(user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
         cur = await db.execute(
-            "SELECT id, username, display_name, bio, avatar, role, status, auto_away_minutes, vip_user_ids FROM users WHERE id = ?",
+            "SELECT id, username, display_name, bio, avatar, role, status, auto_away_minutes, vip_user_ids, totp_enabled FROM users WHERE id = ?",
             (user["id"],),
         )
         row = await cur.fetchone()
@@ -579,7 +657,71 @@ async def me(user: dict = Depends(get_current_user)):
         data = dict(row)
         data["avatar_url"] = format_avatar_url(data.pop("avatar", ""))
         data["vip_user_ids"] = parse_vip_ids(data["vip_user_ids"])
+        data["totp_enabled"] = bool(data.get("totp_enabled"))
         return data
+    finally:
+        await db.close()
+
+
+@app.post("/api/profile/2fa/setup")
+async def setup_2fa(user: dict = Depends(get_current_user)):
+    secret = generate_totp_secret()
+    uri = get_totp_uri(secret, user["username"])
+    qr_svg = render_qr_svg(uri)
+    db = await get_db()
+    try:
+        await db.execute(
+            "UPDATE users SET totp_secret = ?, totp_enabled = 0, totp_backup_codes = '[]' WHERE id = ?",
+            (secret, user["id"]),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    return {"secret": secret, "otpauth_url": uri, "qr_svg": qr_svg}
+
+
+@app.post("/api/profile/2fa/verify")
+async def verify_2fa(payload: TotpVerifyPayload, user: dict = Depends(get_current_user)):
+    if not check_rate_limit(f"2fa:verify:{user['id']}", 10, 60):
+        raise HTTPException(429, "Trop de tentatives. Réessaie dans une minute.")
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT totp_secret FROM users WHERE id = ?", (user["id"],))
+        row = await cur.fetchone()
+        secret = row["totp_secret"] if row else ""
+        if not secret:
+            raise HTTPException(400, "Initialise d'abord le 2FA.")
+        if not verify_totp_code(secret, payload.code):
+            raise HTTPException(400, "Code à 6 chiffres invalide.")
+
+        plain_codes = generate_backup_codes(8)
+        hashed_codes = [hash_backup_code(user["id"], c) for c in plain_codes]
+        await db.execute(
+            "UPDATE users SET totp_enabled = 1, totp_backup_codes = ? WHERE id = ?",
+            (json.dumps(hashed_codes), user["id"]),
+        )
+        await db.commit()
+        await manager.broadcast_all({"type": "channels_refresh"})
+        return {"ok": True, "totp_enabled": True, "backup_codes": plain_codes}
+    finally:
+        await db.close()
+
+
+@app.post("/api/profile/2fa/disable")
+async def disable_2fa(payload: TotpDisablePayload, user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],))
+        row = await cur.fetchone()
+        if not row or not verify_password(payload.password, row["password_hash"]):
+            raise HTTPException(400, "Mot de passe incorrect.")
+        await db.execute(
+            "UPDATE users SET totp_secret = '', totp_enabled = 0, totp_backup_codes = '[]' WHERE id = ?",
+            (user["id"],),
+        )
+        await db.commit()
+        await manager.broadcast_all({"type": "channels_refresh"})
+        return {"ok": True, "totp_enabled": False}
     finally:
         await db.close()
 
@@ -795,7 +937,7 @@ async def start_jitsi(channel_id: int, user: dict = Depends(get_current_user)):
 async def list_users(user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
-        cur = await db.execute("SELECT id, username, display_name, bio, avatar, role FROM users ORDER BY username ASC")
+        cur = await db.execute("SELECT id, username, display_name, bio, avatar, role, totp_enabled FROM users ORDER BY username ASC")
         return [
             {
                 "id": r["id"],
@@ -804,6 +946,7 @@ async def list_users(user: dict = Depends(get_current_user)):
                 "bio": r["bio"],
                 "avatar_url": format_avatar_url(r["avatar"]),
                 "role": r["role"],
+                "totp_enabled": bool(r["totp_enabled"]),
                 "effective_status": manager.get_effective_status(r["id"]),
             }
             for r in await cur.fetchall()
@@ -827,6 +970,24 @@ async def update_user_role(target_id: int, payload: RoleUpdate, user: dict = Dep
         return {"ok": True}
     finally:
         await db.close()
+
+@app.delete("/api/admin/users/{target_id}/2fa")
+async def admin_reset_user_2fa(target_id: int, user: dict = Depends(require_admin)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT id FROM users WHERE id = ?", (target_id,))
+        if not await cur.fetchone():
+            raise HTTPException(404, "Utilisateur introuvable.")
+        await db.execute(
+            "UPDATE users SET totp_secret = '', totp_enabled = 0, totp_backup_codes = '[]' WHERE id = ?",
+            (target_id,),
+        )
+        await db.commit()
+        await manager.broadcast_all({"type": "channels_refresh"})
+        return {"ok": True}
+    finally:
+        await db.close()
+
 
 
 @app.delete("/api/admin/users/{target_id}")
@@ -1091,7 +1252,7 @@ async def get_messages(
                 SELECT m.id, m.channel_id, m.user_id,
                        COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
                        CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
-                       m.content, m.edited_at, m.pinned, m.created_at
+                       m.content, m.edited_at, m.pinned, m.reply_to_id, m.created_at
                 FROM messages m
                 JOIN users u ON u.id = m.user_id
                 WHERE m.channel_id = ? AND m.id < ?
@@ -1106,7 +1267,7 @@ async def get_messages(
                 SELECT m.id, m.channel_id, m.user_id,
                        COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
                        CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
-                       m.content, m.edited_at, m.pinned, m.created_at
+                       m.content, m.edited_at, m.pinned, m.reply_to_id, m.created_at
                 FROM messages m
                 JOIN users u ON u.id = m.user_id
                 WHERE m.channel_id = ?
@@ -1199,7 +1360,7 @@ async def list_pinned_messages(channel_id: int, user: dict = Depends(get_current
             SELECT m.id, m.channel_id, m.user_id,
                    COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
                    CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
-                   m.content, m.edited_at, m.pinned, m.created_at
+                   m.content, m.edited_at, m.pinned, m.reply_to_id, m.created_at
             FROM messages m
             JOIN users u ON u.id = m.user_id
             WHERE m.channel_id = ? AND m.pinned = 1
@@ -1456,16 +1617,33 @@ async def toggle_reaction(message_id: int, payload: ReactionPayload, user: dict 
 
 # --- Recherche FTS5 ---
 @app.get("/api/search")
-async def search_messages(q: str, user: dict = Depends(get_current_user)):
+async def search_messages(
+    q: str,
+    response: Response,
+    channel_id: int | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    user: dict = Depends(get_current_user),
+):
     terms = [re.sub(r'["\'*]', "", t) for t in q.strip().split() if t.strip()]
     if not terms:
+        response.headers["X-Has-More"] = "false"
         return []
     fts_query = " ".join(f'"{t}"*' for t in terms)
+    clamped_limit = max(1, min(limit, 50))
+    clamped_offset = max(0, offset)
 
     db = await get_db()
     try:
+        params: list = [user["id"], fts_query]
+        chan_filter = ""
+        if channel_id is not None and channel_id > 0:
+            chan_filter = " AND m.channel_id = ?"
+            params.append(channel_id)
+        params.extend([clamped_limit + 1, clamped_offset])
+
         cur = await db.execute(
-            """
+            f"""
             SELECT m.id, m.channel_id, c.name as channel_name, c.type as channel_type,
                    COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
                    m.content, m.created_at
@@ -1476,12 +1654,16 @@ async def search_messages(q: str, user: dict = Depends(get_current_user)):
             LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
             WHERE messages_fts MATCH ?
               AND (c.type = 'public' OR cm.user_id IS NOT NULL)
+              {chan_filter}
             ORDER BY m.id DESC
-            LIMIT 30
+            LIMIT ? OFFSET ?
             """,
-            (user["id"], fts_query),
+            params,
         )
-        return [dict(r) for r in await cur.fetchall()]
+        raw_rows = [dict(r) for r in await cur.fetchall()]
+        has_more = len(raw_rows) > clamped_limit
+        response.headers["X-Has-More"] = "true" if has_more else "false"
+        return raw_rows[:clamped_limit]
     finally:
         await db.close()
 
@@ -1679,6 +1861,8 @@ async def websocket_endpoint(ws: WebSocket):
                     continue
                 channel_id = int(data.get("channel_id", 0))
                 content = str(data.get("content", "")).strip()
+                raw_reply = data.get("reply_to_id")
+                reply_to_id = int(raw_reply) if isinstance(raw_reply, int) or (isinstance(raw_reply, str) and raw_reply.isdigit()) else None
                 if not content or len(content) > 4000:
                     continue
 
@@ -1687,7 +1871,33 @@ async def websocket_endpoint(ws: WebSocket):
                     allowed, ctype, members, cname = await get_channel_access(db, user["id"], channel_id)
                     if not allowed:
                         continue
-                    cur = await db.execute("INSERT INTO messages (channel_id, user_id, content) VALUES (?, ?, ?)", (channel_id, user["id"], content))
+                    reply_obj = None
+                    if reply_to_id:
+                        r_cur = await db.execute(
+                            """
+                            SELECT m.id, m.content,
+                                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username
+                            FROM messages m
+                            JOIN users u ON u.id = m.user_id
+                            WHERE m.id = ? AND m.channel_id = ?
+                            """,
+                            (reply_to_id, channel_id),
+                        )
+                        r_row = await r_cur.fetchone()
+                        if r_row:
+                            reply_obj = {
+                                "id": r_row["id"],
+                                "username": r_row["username"],
+                                "content": r_row["content"],
+                                "deleted": False,
+                            }
+                        else:
+                            reply_to_id = None
+
+                    cur = await db.execute(
+                        "INSERT INTO messages (channel_id, user_id, content, reply_to_id) VALUES (?, ?, ?, ?)",
+                        (channel_id, user["id"], content, reply_to_id),
+                    )
                     msg_id = cur.lastrowid
                     await db.execute(
                         """
@@ -1707,7 +1917,21 @@ async def websocket_endpoint(ws: WebSocket):
 
                 payload = {
                     "type": "message",
-                    "message": {"id": msg_id, "channel_id": channel_id, "user_id": user["id"], "username": author, "avatar_url": await get_user_avatar_url(user["id"]), "is_webhook": False, "content": content, "created_at": created_at, "attachments": [], "reactions": {}},
+                    "message": {
+                        "id": msg_id,
+                        "channel_id": channel_id,
+                        "user_id": user["id"],
+                        "username": author,
+                        "avatar_url": await get_user_avatar_url(user["id"]),
+                        "is_webhook": False,
+                        "content": content,
+                        "mentions": sorted(extract_mentions(content)),
+                        "reply_to_id": reply_to_id,
+                        "reply_to": reply_obj,
+                        "created_at": created_at,
+                        "attachments": [],
+                        "reactions": {},
+                    },
                 }
                 if ctype == "public":
                     await manager.broadcast_all(payload)
