@@ -1708,51 +1708,12 @@ async def search_messages(
 def _remove_avatar_file(filename: str) -> None:
     if not filename:
         return
-    base = os.path.basename(filename)
-    path = os.path.join(str(AVATAR_DIR), base)
+    path = os.path.join(AVATAR_DIR, os.path.basename(filename))
     try:
         if os.path.isfile(path):
             os.remove(path)
     except OSError:
         pass
-
-
-def _save_webhook_icon_bytes(webhook_id: int, raw: bytes) -> str:
-    if not raw or len(raw) > 2 * 1024 * 1024:
-        raise HTTPException(400, "Image vide ou trop volumineuse (max 2 Mo).")
-    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
-        ext = "png"
-    elif raw.startswith(b"\xff\xd8\xff"):
-        ext = "jpg"
-    elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
-        ext = "webp"
-    elif raw.startswith((b"GIF87a", b"GIF89a")):
-        ext = "gif"
-    else:
-        raise HTTPException(400, "Format d'image non supporté (PNG, JPEG, WebP ou GIF uniquement).")
-
-    os.makedirs(str(AVATAR_DIR), exist_ok=True)
-    out_bytes = raw
-    try:
-        import io
-        from PIL import Image, ImageOps
-
-        with Image.open(io.BytesIO(raw)) as img:
-            img = ImageOps.exif_transpose(img).convert("RGBA")
-            img = ImageOps.fit(img, (256, 256), method=Image.Resampling.LANCZOS)
-            buf = io.BytesIO()
-            img.save(buf, format="WEBP", quality=85, method=4)
-            out_bytes = buf.getvalue()
-            ext = "webp"
-    except ImportError:
-        pass
-    except Exception:
-        raise HTTPException(400, "Fichier image corrompu ou invalide.")
-
-    fname = f"wh_{webhook_id}_{secrets.token_hex(6)}.{ext}"
-    with open(os.path.join(str(AVATAR_DIR), fname), "wb") as f:
-        f.write(out_bytes)
-    return fname
 
 
 @app.get("/api/admin/webhooks/incoming")
@@ -1793,9 +1754,16 @@ async def upload_incoming_webhook_avatar(
     file: UploadFile = File(...),
     user: dict = Depends(require_admin),
 ):
-    raw = await file.read(2 * 1024 * 1024 + 1)
-    if len(raw) > 2 * 1024 * 1024:
-        raise HTTPException(413, "Icône trop volumineuse (max 2 Mo).")
+    raw = await file.read(MAX_AVATAR_BYTES + 1)
+    if len(raw) > MAX_AVATAR_BYTES:
+        raise HTTPException(413, "Icône trop volumineuse (max 5 Mo).")
+    if not raw:
+        raise HTTPException(400, "Fichier vide.")
+
+    try:
+        webp_bytes = await asyncio.to_thread(_process_avatar_bytes, raw)
+    except Exception:
+        raise HTTPException(400, "Format d'image invalide (PNG, JPG, WebP ou GIF attendu).")
 
     db = await get_db()
     try:
@@ -1803,11 +1771,15 @@ async def upload_incoming_webhook_avatar(
         hook = await cur.fetchone()
         if not hook:
             raise HTTPException(404, "Webhook introuvable.")
-        fname = _save_webhook_icon_bytes(webhook_id, raw)
-        await db.execute("UPDATE incoming_webhooks SET avatar = ? WHERE id = ?", (fname, webhook_id))
+
+        stored_name = f"{secrets.token_hex(16)}.webp"
+        os.makedirs(AVATAR_DIR, exist_ok=True)
+        await asyncio.to_thread(Path(os.path.join(AVATAR_DIR, stored_name)).write_bytes, webp_bytes)
+
+        await db.execute("UPDATE incoming_webhooks SET avatar = ? WHERE id = ?", (stored_name, webhook_id))
         await db.commit()
         _remove_avatar_file(hook["avatar"])
-        return {"ok": True, "avatar_url": format_avatar_url(fname)}
+        return {"ok": True, "avatar_url": format_avatar_url(stored_name)}
     finally:
         await db.close()
 
