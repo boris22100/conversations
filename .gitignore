@@ -21,3 +21,5 @@ app/static/styles.css
 update_*.sh
 setup_*.sh
 .DS_Store
+app/static/icon-192.png
+app/static/icon-512.png
