@@ -22,22 +22,27 @@ services:
     image: ghcr.io/boris22100/conversations:latest
     container_name: conversations
     restart: unless-stopped
+    pull_policy: always
     ports:
-      - "8005:8000"
+      - "127.0.0.1:8005:8000"
     environment:
       - DATA_DIR=/data
       # Passer à "true" derrière un reverse proxy HTTPS
       - COOKIE_SECURE=false
-      # Taille max des fichiers envoyés (en Mo)
       - MAX_UPLOAD_MB=25
-      # Optionnel : généré automatiquement dans /data/.secret_key si omis
-      # - SECRET_KEY=change-moi-par-une-cle-aleatoire
     volumes:
       - ./data:/data
+    networks:
+      - proxy-net
+
+networks:
+  proxy-net:
+    external: true
 ```
 
 ```bash
-docker compose up -d
+docker network create proxy-net 2>/dev/null || true
+docker compose pull && docker compose up -d
 ```
 
 Au premier accès, le premier compte créé devient automatiquement **administrateur** et le canal `#général` est initialisé.
