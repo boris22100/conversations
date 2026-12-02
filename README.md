@@ -28,7 +28,7 @@ services:
     environment:
       - DATA_DIR=/data
       # Passer à "true" derrière un reverse proxy HTTPS
-      - COOKIE_SECURE=false
+      - COOKIE_SECURE=true
       - MAX_UPLOAD_MB=25
     volumes:
       - ./data:/data

@@ -8,8 +8,7 @@ services:
       - "127.0.0.1:8005:8000"
     environment:
       - DATA_DIR=/data
-      # Passer à "true" derrière un reverse proxy HTTPS
-      - COOKIE_SECURE=false
+      - COOKIE_SECURE=true
       - MAX_UPLOAD_MB=25
       # Optionnel : généré automatiquement dans /data/.secret_key si omis
       # - SECRET_KEY=change-moi-par-une-cle-aleatoire
