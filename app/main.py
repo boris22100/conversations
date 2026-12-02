@@ -1,3 +1,5 @@
+from io import BytesIO
+from PIL import Image, ImageOps
 from pathlib import Path
 from fastapi import Request
 import asyncio
@@ -29,7 +31,7 @@ from .auth import (
     hash_password,
     verify_password,
 )
-from .database import DB_PATH, UPLOAD_DIR, get_db, init_db
+from .database import AVATAR_DIR, DB_PATH, UPLOAD_DIR, get_db, init_db
 from .icons import ensure_pwa_icons
 from .push import dispatch_web_push, ensure_vapid_keys, get_vapid_public_key
 from .ws import manager
@@ -46,7 +48,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.3.1", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 
@@ -214,6 +216,42 @@ async def get_channel_access(db, user_id: int, channel_id: int):
     return (user_id in members), chan["type"], members, chan["name"]
 
 
+
+MAX_AVATAR_BYTES = 5 * 1024 * 1024
+
+
+def format_avatar_url(avatar_file: str | None) -> str:
+    return f"/api/avatars/{avatar_file}" if avatar_file else ""
+
+
+def _process_avatar_bytes(raw_bytes: bytes) -> bytes:
+    with Image.open(BytesIO(raw_bytes)) as img:
+        img = ImageOps.exif_transpose(img)
+        if img.mode not in ("RGB", "RGBA"):
+            img = img.convert("RGBA")
+        w, h = img.size
+        side = min(w, h)
+        left = (w - side) // 2
+        top = (h - side) // 2
+        cropped = img.crop((left, top, left + side, top + side))
+        resized = cropped.resize((256, 256), Image.Resampling.LANCZOS)
+        out = BytesIO()
+        resized.save(out, format="WEBP", quality=88)
+        return out.getvalue()
+
+
+async def get_user_avatar_url(db, user_id: int) -> str:
+    own_db = getattr(db, "_connection", None) is None
+    conn = await get_db() if own_db else db
+    try:
+        cur = await conn.execute("SELECT avatar FROM users WHERE id = ?", (user_id,))
+        row = await cur.fetchone()
+        return format_avatar_url(row["avatar"] if row else "")
+    finally:
+        if own_db:
+            await conn.close()
+
+
 async def get_user_display(db, user_id: int) -> str:
     cur = await db.execute("SELECT username, display_name FROM users WHERE id = ?", (user_id,))
     row = await cur.fetchone()
@@ -252,9 +290,18 @@ async def enrich_messages(db, rows: list[dict]) -> list[dict]:
             {"user_id": r["user_id"], "username": r["username"]}
         )
 
+    user_ids = sorted({r["user_id"] for r in rows if not r.get("is_webhook")})
+    avatar_map: dict[int, str] = {}
+    if user_ids:
+        u_ph = ",".join("?" * len(user_ids))
+        u_cur = await db.execute(f"SELECT id, avatar FROM users WHERE id IN ({u_ph})", user_ids)
+        for u in await u_cur.fetchall():
+            avatar_map[u["id"]] = format_avatar_url(u["avatar"])
+
     for row in rows:
         row["attachments"] = att_map.get(row["id"], [])
         row["reactions"] = react_map.get(row["id"], {})
+        row["avatar_url"] = "" if row.get("is_webhook") else avatar_map.get(row["user_id"], "")
     return rows
 
 
@@ -489,17 +536,92 @@ async def me(user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
         cur = await db.execute(
-            "SELECT id, username, display_name, bio, role, status, auto_away_minutes, vip_user_ids FROM users WHERE id = ?",
+            "SELECT id, username, display_name, bio, avatar, role, status, auto_away_minutes, vip_user_ids FROM users WHERE id = ?",
             (user["id"],),
         )
         row = await cur.fetchone()
         if not row:
             raise HTTPException(401, "Utilisateur introuvable.")
         data = dict(row)
+        data["avatar_url"] = format_avatar_url(data.pop("avatar", ""))
         data["vip_user_ids"] = parse_vip_ids(data["vip_user_ids"])
         return data
     finally:
         await db.close()
+
+
+
+@app.post("/api/profile/avatar")
+async def upload_avatar(file: UploadFile = File(...), user: dict = Depends(get_current_user)):
+    chunks = bytearray()
+    while True:
+        chunk = await file.read(512 * 1024)
+        if not chunk:
+            break
+        chunks.extend(chunk)
+        if len(chunks) > MAX_AVATAR_BYTES:
+            raise HTTPException(413, "Photo de profil trop volumineuse (max 5 Mo).")
+    if not chunks:
+        raise HTTPException(400, "Fichier vide.")
+
+    try:
+        webp_bytes = await asyncio.to_thread(_process_avatar_bytes, bytes(chunks))
+    except Exception:
+        raise HTTPException(400, "Format d'image invalide (PNG, JPG, WebP ou GIF attendu).")
+
+    stored_name = f"{secrets.token_hex(16)}.webp"
+    dest_path = os.path.join(AVATAR_DIR, stored_name)
+    await asyncio.to_thread(Path(dest_path).write_bytes, webp_bytes)
+
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT avatar FROM users WHERE id = ?", (user["id"],))
+        row = await cur.fetchone()
+        old_avatar = row["avatar"] if row else ""
+        await db.execute("UPDATE users SET avatar = ? WHERE id = ?", (stored_name, user["id"]))
+        await db.commit()
+    finally:
+        await db.close()
+
+    if old_avatar:
+        old_path = os.path.join(AVATAR_DIR, os.path.basename(old_avatar))
+        if os.path.exists(old_path):
+            await asyncio.to_thread(os.remove, old_path)
+
+    await manager.broadcast_all({"type": "channels_refresh"})
+    return await me(user)
+
+
+@app.delete("/api/profile/avatar")
+async def delete_avatar(user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT avatar FROM users WHERE id = ?", (user["id"],))
+        row = await cur.fetchone()
+        old_avatar = row["avatar"] if row else ""
+        await db.execute("UPDATE users SET avatar = '' WHERE id = ?", (user["id"],))
+        await db.commit()
+    finally:
+        await db.close()
+
+    if old_avatar:
+        old_path = os.path.join(AVATAR_DIR, os.path.basename(old_avatar))
+        if os.path.exists(old_path):
+            await asyncio.to_thread(os.remove, old_path)
+
+    await manager.broadcast_all({"type": "channels_refresh"})
+    return await me(user)
+
+
+@app.get("/api/avatars/{filename}")
+async def get_avatar(filename: str, user: dict = Depends(get_current_user)):
+    safe_name = os.path.basename(filename)
+    if safe_name != filename or not re.match(r"^[a-f0-9]{32}\.webp$", safe_name):
+        raise HTTPException(404, "Avatar introuvable.")
+    file_path = os.path.join(AVATAR_DIR, safe_name)
+    if not os.path.isfile(file_path):
+        raise HTTPException(404, "Avatar introuvable.")
+    return FileResponse(file_path, media_type="image/webp", headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.patch("/api/profile")
@@ -637,13 +759,14 @@ async def start_jitsi(channel_id: int, user: dict = Depends(get_current_user)):
 async def list_users(user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
-        cur = await db.execute("SELECT id, username, display_name, bio, role FROM users ORDER BY username ASC")
+        cur = await db.execute("SELECT id, username, display_name, bio, avatar, role FROM users ORDER BY username ASC")
         return [
             {
                 "id": r["id"],
                 "username": r["username"],
                 "display_name": r["display_name"] or r["username"],
                 "bio": r["bio"],
+                "avatar_url": format_avatar_url(r["avatar"]),
                 "role": r["role"],
                 "effective_status": manager.get_effective_status(r["id"]),
             }
@@ -721,8 +844,8 @@ async def list_channels(user: dict = Depends(get_current_user)):
                 )
                 other = await other_cur.fetchone()
                 if other:
-                    item["name"] = other["label"]
                     item["dm_user_id"] = other["id"]
+                    item["name"] = f"{other['label']} (moi)" if other["id"] == user["id"] else other["label"]
             channels.append(item)
         return channels
     finally:
@@ -796,9 +919,7 @@ async def delete_channel(channel_id: int, user: dict = Depends(require_admin)):
 
 @app.post("/api/dm/{target_user_id}")
 async def get_or_create_dm(target_user_id: int, user: dict = Depends(get_current_user)):
-    if target_user_id == user["id"]:
-        raise HTTPException(400, "Impossible de créer un DM avec soi-même.")
-
+    is_self = target_user_id == user["id"]
     db = await get_db()
     try:
         cur = await db.execute(
@@ -809,33 +930,51 @@ async def get_or_create_dm(target_user_id: int, user: dict = Depends(get_current
         if not target:
             raise HTTPException(404, "Utilisateur introuvable.")
 
-        cur = await db.execute(
-            """
-            SELECT c.id FROM channels c
-            JOIN channel_members cm1 ON c.id = cm1.channel_id AND cm1.user_id = ?
-            JOIN channel_members cm2 ON c.id = cm2.channel_id AND cm2.user_id = ?
-            WHERE c.type = 'dm'
-            LIMIT 1
-            """,
-            (user["id"], target_user_id),
-        )
+        dm_label = f"{target['label']} (moi)" if is_self else target["label"]
+
+        if is_self:
+            cur = await db.execute(
+                """
+                SELECT c.id FROM channels c
+                JOIN channel_members cm ON c.id = cm.channel_id AND cm.user_id = ?
+                WHERE c.type = 'dm'
+                  AND (SELECT COUNT(*) FROM channel_members WHERE channel_id = c.id) = 1
+                LIMIT 1
+                """,
+                (user["id"],),
+            )
+        else:
+            cur = await db.execute(
+                """
+                SELECT c.id FROM channels c
+                JOIN channel_members cm1 ON c.id = cm1.channel_id AND cm1.user_id = ?
+                JOIN channel_members cm2 ON c.id = cm2.channel_id AND cm2.user_id = ?
+                WHERE c.type = 'dm'
+                LIMIT 1
+                """,
+                (user["id"], target_user_id),
+            )
         existing = await cur.fetchone()
         if existing:
-            return {"id": existing["id"], "name": target["label"], "type": "dm", "dm_user_id": target["id"]}
+            return {"id": existing["id"], "name": dm_label, "type": "dm", "dm_user_id": target["id"]}
 
         cur = await db.execute(
             "INSERT INTO channels (name, type, created_by) VALUES (?, 'dm', ?)",
             (f"dm-{min(user['id'], target_user_id)}-{max(user['id'], target_user_id)}", user["id"]),
         )
         channel_id = cur.lastrowid
-        await db.execute(
-            "INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?), (?, ?)",
-            (channel_id, user["id"], channel_id, target_user_id),
-        )
+        if is_self:
+            await db.execute(
+                "INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?)",
+                (channel_id, user["id"]),
+            )
+        else:
+            await db.execute(
+                "INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?), (?, ?)",
+                (channel_id, user["id"], channel_id, target_user_id),
+            )
         await db.commit()
-
-        await manager.send_to_users([user["id"], target_user_id], {"type": "channels_refresh"})
-        return {"id": channel_id, "name": target["label"], "type": "dm", "dm_user_id": target["id"]}
+        return {"id": channel_id, "name": dm_label, "type": "dm", "dm_user_id": target["id"]}
     finally:
         await db.close()
 
@@ -907,42 +1046,7 @@ async def delete_message(message_id: int, user: dict = Depends(get_current_user)
     return {"ok": True}
 
 
-# --- Exports & Backup ---
-@app.get("/api/channels/{channel_id}/export")
-async def export_channel(channel_id: int, format: str = "md", user: dict = Depends(get_current_user)):
-    db = await get_db()
-    try:
-        allowed, _, _, cname = await get_channel_access(db, user["id"], channel_id)
-        if not allowed:
-            raise HTTPException(403, "Accès refusé à ce canal.")
-
-        cur = await db.execute(
-            """
-            SELECT m.id, m.created_at,
-                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as author,
-                   m.content
-            FROM messages m
-            JOIN users u ON u.id = m.user_id
-            WHERE m.channel_id = ?
-            ORDER BY m.id ASC
-            """,
-            (channel_id,),
-        )
-        rows = [dict(r) for r in await cur.fetchall()]
-    finally:
-        await db.close()
-
-    safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", cname or f"canal_{channel_id}")
-    if format == "json":
-        body = json.dumps({"channel": cname, "exported_at": datetime.now(timezone.utc).isoformat(), "messages": rows}, ensure_ascii=False, indent=2)
-        return PlainTextResponse(body, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{safe_name}.json"'})
-
-    lines = [f"# Export #{cname}\n"]
-    for r in rows:
-        lines.append(f"- **[{r['created_at']}] {r['author']}** : {r['content']}")
-    return PlainTextResponse("\n".join(lines), media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{safe_name}.md"'})
-
-
+# --- Backup ---
 @app.get("/api/admin/backup")
 async def download_backup(background_tasks: BackgroundTasks, user: dict = Depends(require_admin)):
     fd, tmp_path = tempfile.mkstemp(suffix=".db")
@@ -1341,7 +1445,7 @@ async def websocket_endpoint(ws: WebSocket):
 
                 payload = {
                     "type": "message",
-                    "message": {"id": msg_id, "channel_id": channel_id, "user_id": user["id"], "username": author, "is_webhook": False, "content": content, "created_at": created_at, "attachments": [], "reactions": {}},
+                    "message": {"id": msg_id, "channel_id": channel_id, "user_id": user["id"], "username": author, "avatar_url": await get_user_avatar_url(db, user["id"]), "is_webhook": False, "content": content, "created_at": created_at, "attachments": [], "reactions": {}},
                 }
                 if ctype == "public":
                     await manager.broadcast_all(payload)

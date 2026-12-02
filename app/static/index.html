@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Conversations v0.3.0</title>
+  <title>Conversations v0.3.1</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v0.3.0</span>
+            <span class="text-xs font-mono text-muted">v0.3.1</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -61,7 +61,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v0.3.0</span>
+            <span class="text-[11px] font-mono text-muted">v0.3.1</span>
           </div>
         </div>
         <span id="ws-status" role="status" aria-label="Statut temps réel connecté" class="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Connecté"></span>
@@ -99,8 +99,8 @@
         <div class="flex items-center justify-between gap-2 px-1 pt-0.5">
           <div class="flex items-center gap-2.5 truncate">
             <div class="relative shrink-0">
-              <div id="me-avatar" aria-hidden="true" class="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold text-white bg-emerald-600"></div>
-              <span id="me-status-dot" class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[var(--bg-sidebar)] bg-emerald-500"></span>
+              <div id="me-avatar" aria-hidden="true" class="w-11 h-11 rounded-2xl overflow-hidden flex items-center justify-center text-sm font-bold text-white bg-emerald-600 border border-theme shadow-sm"></div>
+              <span id="me-status-dot" class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-[var(--bg-sidebar)] bg-emerald-500"></span>
             </div>
             <div class="truncate">
               <div id="me-username" class="text-xs font-semibold truncate"></div>
@@ -128,16 +128,6 @@
           <button id="btn-jitsi" class="px-3 py-1.5 btn-accent rounded-full text-xs font-medium transition shadow-sm" title="Lancer une visio Jitsi">
             📹 Visio
           </button>
-
-          <div class="relative">
-            <button id="btn-export" aria-haspopup="true" aria-expanded="false" class="px-3 py-1.5 bg-elevated border border-theme hover:opacity-85 rounded-full text-xs font-medium transition" title="Exporter l'historique">
-              ⬇️ Export
-            </button>
-            <div id="export-menu" role="menu" class="hidden absolute right-0 mt-1.5 w-40 bg-surface border border-theme rounded-xl shadow-2xl py-1.5 z-40 text-xs">
-              <button id="export-md" role="menuitem" class="w-full text-left px-3.5 py-2 item-hover">Markdown (.md)</button>
-              <button id="export-json" role="menuitem" class="w-full text-left px-3.5 py-2 item-hover">JSON (.json)</button>
-            </div>
-          </div>
 
           <button id="btn-del-channel" aria-label="Supprimer ce canal" class="hidden w-8 h-8 flex items-center justify-center bg-elevated border border-theme hover:bg-rose-500/20 hover:text-rose-400 rounded-full text-xs transition" title="Supprimer ce canal">
             🗑️
@@ -220,6 +210,19 @@
         <button id="close-profile-modal" aria-label="Fermer la fenêtre profil" class="text-muted hover:opacity-80">✕</button>
       </div>
       <form id="profile-form" class="space-y-3.5">
+        <div class="flex items-center gap-4 bg-input border border-theme rounded-2xl p-3.5">
+          <div id="prof-avatar-preview" class="w-24 h-24 rounded-2xl overflow-hidden flex items-center justify-center text-2xl font-bold text-white bg-emerald-600 shrink-0 shadow-md border border-theme"></div>
+          <div class="space-y-2 min-w-0">
+            <div class="text-xs font-semibold">Photo de profil</div>
+            <p class="text-[11px] text-muted">Recadrage carré auto (256×256 px, max 5 Mo).</p>
+            <div class="flex flex-wrap gap-2">
+              <label for="prof-avatar-input" class="sr-only">Choisir une photo de profil</label>
+              <input id="prof-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+              <button type="button" id="btn-avatar-upload" class="px-3 py-1.5 btn-accent rounded-xl text-xs font-medium transition">Choisir une photo</button>
+              <button type="button" id="btn-avatar-delete" class="hidden px-3 py-1.5 bg-elevated hover:bg-rose-500/20 hover:text-rose-400 border border-theme rounded-xl text-xs transition">Supprimer</button>
+            </div>
+          </div>
+        </div>
         <div>
           <label for="prof-display" class="block text-xs text-muted mb-1">Nom affiché</label>
           <input id="prof-display" type="text" maxlength="40" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2 text-sm" />

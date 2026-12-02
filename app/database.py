@@ -4,11 +4,13 @@ import aiosqlite
 DATA_DIR = os.getenv("DATA_DIR", "/data")
 DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
+AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
 
 async def get_db():
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(UPLOAD_DIR, exist_ok=True)
+    os.makedirs(AVATAR_DIR, exist_ok=True)
     db = await aiosqlite.connect(DB_PATH)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA journal_mode=WAL;")
@@ -35,6 +37,7 @@ async def init_db():
                 role TEXT NOT NULL DEFAULT 'member',
                 display_name TEXT NOT NULL DEFAULT '',
                 bio TEXT NOT NULL DEFAULT '',
+                avatar TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'online',
                 auto_away_minutes INTEGER NOT NULL DEFAULT 10,
                 vip_user_ids TEXT NOT NULL DEFAULT '[]',
@@ -156,6 +159,7 @@ async def init_db():
         # Migrations douces
         await _add_column_if_missing(db, "users", "display_name TEXT NOT NULL DEFAULT ''")
         await _add_column_if_missing(db, "users", "bio TEXT NOT NULL DEFAULT ''")
+        await _add_column_if_missing(db, "users", "avatar TEXT NOT NULL DEFAULT ''")
         await _add_column_if_missing(db, "users", "status TEXT NOT NULL DEFAULT 'online'")
         await _add_column_if_missing(db, "users", "auto_away_minutes INTEGER NOT NULL DEFAULT 10")
         await _add_column_if_missing(db, "users", "vip_user_ids TEXT NOT NULL DEFAULT '[]'")

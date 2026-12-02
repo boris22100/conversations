@@ -216,14 +216,26 @@ $("btn-logout").onclick = async () => {
 };
 
 // --- Application principale ---
+function renderAvatarBox(el, label, avatarUrl) {
+  if (!el) return;
+  if (avatarUrl) {
+    el.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="" class="w-full h-full object-cover" />`;
+    el.style.backgroundColor = "transparent";
+  } else {
+    el.textContent = getInitials(label);
+    el.style.backgroundColor = getAvatarColor(label);
+  }
+}
+
 function renderMeFooter() {
   const label = state.me.display_name || state.me.username;
   const eff = getEffectiveStatus(state.me.id) || state.me.status || "online";
   const meta = STATUS_META[eff] || STATUS_META.online;
   $("me-username").textContent = label;
   $("me-role").textContent = state.me.bio || meta.label;
-  $("me-avatar").textContent = getInitials(label);
-  $("me-avatar").style.backgroundColor = getAvatarColor(label);
+  renderAvatarBox($("me-avatar"), label, state.me.avatar_url);
+  renderAvatarBox($("prof-avatar-preview"), label, state.me.avatar_url);
+  if ($("btn-avatar-delete")) $("btn-avatar-delete").classList.toggle("hidden", !state.me.avatar_url);
   $("me-status-dot").className = `absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[var(--bg-sidebar)] ${meta.dot}`;
   $("me-status-dot").title = meta.label;
 }
@@ -279,26 +291,32 @@ function renderSidebar() {
 
   const userList = $("users-list");
   userList.innerHTML = "";
-  state.users
-    .filter((u) => u.id !== state.me.id)
-    .forEach((u) => {
+  const meEntry = state.users.find((u) => u.id === state.me.id);
+  const others = state.users.filter((u) => u.id !== state.me.id);
+  const orderedUsers = meEntry ? [meEntry, ...others] : others;
+  orderedUsers.forEach((u) => {
+      const isSelf = u.id === state.me.id;
       const dmChan = state.channels.find((c) => c.type === "dm" && c.dm_user_id === u.id);
       const active = dmChan && state.currentChannel?.id === dmChan.id;
       const unread = dmChan ? state.unread[dmChan.id] || 0 : 0;
       const eff = getEffectiveStatus(u.id);
       const meta = STATUS_META[eff] || STATUS_META.offline;
       const label = u.display_name || u.username;
+      const tipPrefix = isSelf ? "Notes personnelles • " : (u.bio ? u.bio + " • " : "");
+      const avatarInner = u.avatar_url
+        ? `<img src="${escapeHtml(u.avatar_url)}" alt="" class="w-7 h-7 rounded-xl object-cover" />`
+        : `<span class="w-7 h-7 rounded-xl flex items-center justify-center text-[11px] font-bold text-white" style="background:${getAvatarColor(label)}">${getInitials(label)}</span>`;
       const li = document.createElement("li");
       li.innerHTML = `
-        <button title="${escapeHtml((u.bio ? u.bio + " • " : "") + meta.label)}" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-sm border border-transparent transition ${
+        <button title="${escapeHtml(tipPrefix + meta.label)}" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-sm border border-transparent transition ${
           active ? "item-active font-medium" : "text-muted item-hover"
         }">
           <span class="flex items-center gap-2.5 truncate">
             <span class="relative shrink-0">
-              <span class="w-6 h-6 rounded-lg flex items-center justify-center text-[10px] font-bold text-white" style="background:${getAvatarColor(label)}">${getInitials(label)}</span>
+              ${avatarInner}
               <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--bg-sidebar)] ${meta.dot}"></span>
             </span>
-            <span class="truncate">${escapeHtml(label)}</span>
+            <span class="truncate">${escapeHtml(label)}${isSelf ? ' <span class="text-[11px] text-muted">(moi)</span>' : ""}</span>
           </span>
           ${unread ? `<span class="btn-accent text-[11px] px-2 rounded-full font-semibold">${unread}</span>` : ""}
         </button>`;
@@ -374,7 +392,9 @@ function appendMessage(msg) {
       ${QUICK_REACTIONS.map((e) => `<button onclick="toggleReaction(${msg.id}, '${e}')" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
       ${canDelete ? `<button onclick="deleteMessage(${msg.id})" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
     </div>
-    <div class="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0 mt-0.5" style="background:${msg.is_webhook ? "#f59e0b" : getAvatarColor(msg.username)}">${getInitials(msg.username)}</div>
+    ${!msg.is_webhook && msg.avatar_url
+      ? `<img src="${escapeHtml(msg.avatar_url)}" alt="" class="w-9 h-9 rounded-xl object-cover shrink-0 mt-0.5 border border-theme" />`
+      : `<div class="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0 mt-0.5" style="background:${msg.is_webhook ? "#f59e0b" : getAvatarColor(msg.username)}">${getInitials(msg.username)}</div>`}
     <div class="flex-1 min-w-0">
       <div class="flex items-baseline gap-2">
         <span class="font-semibold text-sm ${msg.is_webhook ? "text-amber-400" : "text-accent"}">${escapeHtml(msg.username)}</span>
@@ -436,9 +456,6 @@ function connectWS() {
 
 // --- Jitsi, Export & Suppression Canal ---
 $("btn-jitsi").onclick = async () => { if (!state.currentChannel) return; const res = await api(`/api/channels/${state.currentChannel.id}/jitsi`, { method: "POST" }); window.open(res.url, "_blank", "noopener"); };
-$("btn-export").onclick = () => $("export-menu").classList.toggle("hidden");
-$("export-md").onclick = () => { if (!state.currentChannel) return; $("export-menu").classList.add("hidden"); window.location.href = `/api/channels/${state.currentChannel.id}/export?format=md`; };
-$("export-json").onclick = () => { if (!state.currentChannel) return; $("export-menu").classList.add("hidden"); window.location.href = `/api/channels/${state.currentChannel.id}/export?format=json`; };
 $("btn-del-channel").onclick = async () => {
   if (!state.currentChannel) return;
   if (!confirm(`Supprimer définitivement le canal #${state.currentChannel.name} ?`)) return;
@@ -573,6 +590,9 @@ $("btn-profile").onclick = () => {
   $("prof-cur-pwd").value = "";
   $("prof-new-pwd").value = "";
   $("prof-msg").classList.add("hidden");
+  const curLabel = state.me.display_name || state.me.username;
+  renderAvatarBox($("prof-avatar-preview"), curLabel, state.me.avatar_url);
+  $("btn-avatar-delete").classList.toggle("hidden", !state.me.avatar_url);
 
   const vips = new Set(state.me.vip_user_ids || []);
   const others = state.users.filter((u) => u.id !== state.me.id);
@@ -585,6 +605,44 @@ $("btn-profile").onclick = () => {
   $("modal-profile").classList.remove("hidden");
 };
 $("close-profile-modal").onclick = () => $("modal-profile").classList.add("hidden");
+
+$("btn-avatar-upload").onclick = () => $("prof-avatar-input").click();
+$("prof-avatar-input").onchange = async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+  const msg = $("prof-msg");
+  const form = new FormData();
+  form.append("file", file, file.name || "avatar.png");
+  try {
+    const res = await fetch("/api/profile/avatar", { method: "POST", body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Erreur d'envoi");
+    state.me = data;
+    renderMeFooter();
+    await refreshData();
+    msg.textContent = "Photo de profil mise à jour.";
+    msg.className = "text-xs text-accent";
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "text-xs text-rose-400";
+  }
+};
+
+$("btn-avatar-delete").onclick = async () => {
+  const msg = $("prof-msg");
+  try {
+    state.me = await api("/api/profile/avatar", { method: "DELETE" });
+    renderMeFooter();
+    await refreshData();
+    msg.textContent = "Photo de profil supprimée.";
+    msg.className = "text-xs text-accent";
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "text-xs text-rose-400";
+  }
+};
+
 
 $("profile-form").onsubmit = async (e) => {
   e.preventDefault();

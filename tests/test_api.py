@@ -109,14 +109,6 @@ def test_channels_ws_messages_search_reactions_and_delete(client):
     r = client.post(f"/api/messages/{msg_id}/reactions", json={"emoji": "🚀"})
     assert "🚀" not in r.json()["reactions"]
 
-    # Export Markdown et JSON
-    r_md = client.get(f"/api/channels/{chan_id}/export", params={"format": "md"})
-    assert r_md.status_code == 200
-    assert "Déploiement nginx validé" in r_md.text
-
-    r_json = client.get(f"/api/channels/{chan_id}/export", params={"format": "json"})
-    assert r_json.status_code == 200
-
     # Suppression du message
     assert client.delete(f"/api/messages/{msg_id}").status_code == 200
 
@@ -185,3 +177,42 @@ def test_pwa_and_backup(client):
     r = client.get("/api/admin/backup")
     assert r.status_code == 200
     assert r.content.startswith(b"SQLite format 3")
+
+def test_self_dm_and_profile_avatar():
+    from io import BytesIO
+    from PIL import Image
+
+    with TestClient(app) as client:
+        r_login = client.post("/api/auth/login", json={"username": "admin", "password": "password123"})
+        assert r_login.status_code == 200
+        me_id = r_login.json()["id"]
+
+        # Export supprimé
+        assert client.get("/api/channels/1/export").status_code == 404
+
+        # DM avec soi-même
+        r_dm = client.post(f"/api/dm/{me_id}")
+        assert r_dm.status_code == 200
+        dm_data = r_dm.json()
+        assert dm_data["type"] == "dm"
+        assert dm_data["dm_user_id"] == me_id
+        assert "(moi)" in dm_data["name"]
+
+        # Upload photo de profil rectangulaire -> recadrée en carré 256x256 WebP
+        buf = BytesIO()
+        Image.new("RGB", (400, 200), (33, 181, 115)).save(buf, format="PNG")
+        r_av = client.post("/api/profile/avatar", files={"file": ("photo.png", buf.getvalue(), "image/png")})
+        assert r_av.status_code == 200
+        avatar_url = r_av.json()["avatar_url"]
+        assert avatar_url.startswith("/api/avatars/")
+
+        r_img = client.get(avatar_url)
+        assert r_img.status_code == 200
+        with Image.open(BytesIO(r_img.content)) as saved:
+            assert saved.size == (256, 256)
+
+        # Suppression de la photo de profil -> retour aux initiales
+        r_del = client.delete("/api/profile/avatar")
+        assert r_del.status_code == 200
+        assert r_del.json()["avatar_url"] == ""
+

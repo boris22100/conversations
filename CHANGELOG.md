@@ -2,6 +2,15 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.3.1] - 2026-12-02
+
+### Ajouté
+- **Photo de profil** : upload d'avatar depuis la modale **Mon profil** avec recadrage carré automatique (`256×256 px` WebP), bouton de suppression pour revenir aux initiales par défaut, encart agrandi (`96×96 px` dans le profil, `44×44 px` dans la barre latérale) et affichage dans les discussions.
+- **Messages directs personnels** : possibilité de s'écrire à soi-même (`<Nom> (moi)` en tête des messages directs) pour conserver des notes, liens ou fichiers.
+
+### Supprimé
+- **Export des canaux** : retrait des fonctions d'export Markdown/JSON des canaux et conversations (la sauvegarde SQLite `.db` reste disponible dans l'administration).
+
 ## [0.3.0] - 2026-12-02
 
 ### Sécurité (suite à audit complet)
