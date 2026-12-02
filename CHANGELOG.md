@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.3.3] - 2026-12-02
+
+### Correctifs
+- **Manifeste PWA derrière SSO** : ajout de `crossorigin="use-credentials"` sur `<link rel="manifest">` et de `manifest-src 'self'` dans la CSP pour éviter la redirection vers l'authentification du reverse proxy.
+- **Avatar dans la barre latérale** : synchronisation de `avatar_url` lors de la connexion (`/api/auth/login`) et du rafraîchissement des données (`refreshData()`).
+
 ## [0.3.2] - 2026-12-02
 
 ### Sécurité & Correctifs

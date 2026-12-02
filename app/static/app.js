@@ -263,6 +263,8 @@ async function refreshData() {
   state.channels = channels;
   state.users = users;
   users.forEach((u) => (state.statuses[String(u.id)] = u.effective_status || "offline"));
+  const meUser = users.find((u) => u.id === state.me.id);
+  if (meUser) state.me.avatar_url = meUser.avatar_url || "";
   renderSidebar();
   renderMeFooter();
   if (state.currentChannel && !channels.find((c) => c.id === state.currentChannel.id)) {

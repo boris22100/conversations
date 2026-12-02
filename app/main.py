@@ -50,7 +50,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.3.2", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.3.3", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 
@@ -182,7 +182,7 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+        "default-src 'self'; manifest-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
         "connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'",
     )
     return response
@@ -524,7 +524,7 @@ async def login(payload: AuthPayload, request: Request, response: Response):
     db = await get_db()
     try:
         cur = await db.execute(
-            "SELECT id, username, display_name, bio, status, auto_away_minutes, vip_user_ids, password_hash, role FROM users WHERE username = ?",
+            "SELECT id, username, display_name, bio, avatar, status, auto_away_minutes, vip_user_ids, password_hash, role FROM users WHERE username = ?",
             (payload.username.strip(),),
         )
         user = await cur.fetchone()
@@ -537,6 +537,7 @@ async def login(payload: AuthPayload, request: Request, response: Response):
             "username": user["username"],
             "display_name": user["display_name"],
             "bio": user["bio"],
+            "avatar_url": format_avatar_url(user["avatar"]),
             "role": user["role"],
             "status": user["status"],
             "auto_away_minutes": user["auto_away_minutes"],
