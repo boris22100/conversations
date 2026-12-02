@@ -2,6 +2,16 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.3.0] - 2026-12-02
+
+### Sécurité (suite à audit complet)
+- **C1 (Critique)** : correction d'une faille XSS stockée sur les réactions (validation stricte des emojis côté serveur + échappement et `data-emoji` côté client).
+- **E1 & E2 (Élevé)** : rechargement de l'utilisateur et de son rôle depuis SQLite à chaque requête (`get_current_user`) et à la connexion WebSocket — révocation immédiate des admins rétrogradés et des comptes supprimés.
+- **E3 & M5** : ajout d'un rate-limiter sur `/api/auth/login` (par IP et par utilisateur) et sur les messages WebSocket.
+- **M1–M4** : bornage strict de `limit` (`1..100`), exclusion des canaux privés/DM des webhooks sortants globaux, vérification d'entropie de `SECRET_KEY` (≥ 32 car.), upload en streaming avec quota global (`MAX_STORAGE_MB`) et écriture asynchrone.
+- **M6, F1, F5** : exécution du conteneur Docker en utilisateur non-root (`conv`) avec `HEALTHCHECK`, ajout des headers de sécurité (`CSP`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`) et suivi des tâches `asyncio`.
+- **Tests** : ajout d'une suite de tests de régression sécurité (`tests/test_security.py`).
+
 ## [0.2.0] - 2026-12-02
 
 ### Sécurité & Infrastructure

@@ -354,7 +354,7 @@ function renderReactionsHtml(msgId, reactions = {}) {
     .map(([emoji, users]) => {
       const mine = users.some((u) => u.user_id === state.me.id);
       const title = users.map((u) => u.username).join(", ");
-      return `<button onclick="toggleReaction(${msgId}, '${emoji}')" title="${escapeHtml(title)}" class="px-2.5 py-0.5 rounded-full text-xs border transition ${mine ? "item-active font-medium" : "bg-input border-theme text-muted"}">${emoji} <span class="ml-0.5 text-[11px]">${users.length}</span></button>`;
+      return `<button data-emoji="${escapeHtml(emoji)}" onclick="toggleReaction(${Number(msgId)}, this.dataset.emoji)" title="${escapeHtml(title)}" class="px-2.5 py-0.5 rounded-full text-xs border transition ${mine ? "item-active font-medium" : "bg-input border-theme text-muted"}">${escapeHtml(emoji)} <span class="ml-0.5 text-[11px]">${users.length}</span></button>`;
     })
     .join("");
 }

@@ -1,4 +1,8 @@
+from pathlib import Path
+from fastapi import Request
 import asyncio
+import time
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -13,7 +17,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from .auth import (
     COOKIE_NAME,
@@ -42,7 +46,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.3.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 
@@ -77,6 +81,14 @@ class InviteCreate(BaseModel):
 class ReactionPayload(BaseModel):
     emoji: str
 
+    @field_validator("emoji")
+    @classmethod
+    def validate_emoji(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not is_valid_emoji(cleaned):
+            raise ValueError("Emoji invalide.")
+        return cleaned
+
 
 class SettingsUpdate(BaseModel):
     jitsi_url: str
@@ -103,6 +115,64 @@ class OutgoingWebhookCreate(BaseModel):
 class RoleUpdate(BaseModel):
     role: str
 
+
+
+MAX_STORAGE_MB = int(os.getenv("MAX_STORAGE_MB", "1024"))
+MAX_STORAGE_BYTES = MAX_STORAGE_MB * 1024 * 1024
+_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
+_BACKGROUND_TASKS: set[asyncio.Task] = set()
+
+
+def spawn_task(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
+
+
+def check_rate_limit(key: str, max_calls: int, window_sec: float) -> bool:
+    now = time.monotonic()
+    bucket = [t for t in _RATE_BUCKETS[key] if now - t < window_sec]
+    if len(bucket) >= max_calls:
+        _RATE_BUCKETS[key] = bucket
+        return False
+    bucket.append(now)
+    _RATE_BUCKETS[key] = bucket
+    return True
+
+
+def get_dir_size(path: str) -> int:
+    total = 0
+    if not os.path.exists(path):
+        return 0
+    for entry in os.scandir(path):
+        if entry.is_file():
+            total += entry.stat().st_size
+    return total
+
+
+def is_valid_emoji(value: str) -> bool:
+    v = value.strip()
+    if not v or len(v) > 8:
+        return False
+    # Rejette tout caractère ASCII (< 128) : bloque toute injection JS/HTML
+    if any(ord(c) < 128 for c in v):
+        return False
+    return True
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+        "connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'",
+    )
+    return response
 
 # --- Utilitaires ---
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
@@ -378,7 +448,11 @@ async def register(payload: AuthPayload, response: Response):
 
 
 @app.post("/api/auth/login")
-async def login(payload: AuthPayload, response: Response):
+async def login(payload: AuthPayload, request: Request, response: Response):
+    client_ip = request.client.host if request.client else "unknown"
+    uname = payload.username.strip().lower()
+    if not check_rate_limit(f"login:ip:{client_ip}", 25, 60) or not check_rate_limit(f"login:user:{uname}", 10, 60):
+        raise HTTPException(429, "Trop de tentatives de connexion. Réessaie dans une minute.")
     db = await get_db()
     try:
         cur = await db.execute(
@@ -787,7 +861,7 @@ async def get_messages(channel_id: int, limit: int = 50, user: dict = Depends(ge
             ORDER BY m.id DESC
             LIMIT ?
             """,
-            (channel_id, min(limit, 100)),
+            (channel_id, max(1, min(limit, 100))),
         )
         rows = [dict(r) for r in await cur.fetchall()]
         rows.reverse()
@@ -899,17 +973,27 @@ async def upload_file(
         if not allowed:
             raise HTTPException(403, "Accès refusé à ce canal.")
 
-        data = await file.read()
+        chunks = bytearray()
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            chunks.extend(chunk)
+            if len(chunks) > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, f"Fichier trop volumineux (max {MAX_UPLOAD_BYTES // (1024 * 1024)} Mo).")
+        data = bytes(chunks)
         if not data:
             raise HTTPException(400, "Fichier vide.")
-        if len(data) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, f"Fichier trop volumineux (max {MAX_UPLOAD_BYTES // (1024 * 1024)} Mo).")
+
+        used_bytes = await asyncio.to_thread(get_dir_size, UPLOAD_DIR)
+        if used_bytes + len(data) > MAX_STORAGE_BYTES:
+            raise HTTPException(507, f"Quota de stockage atteint ({MAX_STORAGE_MB} Mo).")
 
         orig_name = os.path.basename(file.filename or ("vocal.webm" if is_voice else "fichier"))
         ext = os.path.splitext(orig_name)[1][:10]
         stored_name = f"{secrets.token_hex(16)}{ext}"
-        with open(os.path.join(UPLOAD_DIR, stored_name), "wb") as f:
-            f.write(data)
+        dest_path = os.path.join(UPLOAD_DIR, stored_name)
+        await asyncio.to_thread(Path(dest_path).write_bytes, data)
 
         mime_type = file.content_type or "application/octet-stream"
         msg_text = content.strip()
@@ -1216,7 +1300,10 @@ async def websocket_endpoint(ws: WebSocket):
     try:
         cur = await db.execute("SELECT status FROM users WHERE id = ?", (user["id"],))
         row = await cur.fetchone()
-        pref_status = row["status"] if row else "online"
+        if not row:
+            await ws.close(code=1008)
+            return
+        pref_status = row["status"]
     finally:
         await db.close()
 
@@ -1230,6 +1317,9 @@ async def websocket_endpoint(ws: WebSocket):
                 await manager.set_auto_away(user["id"], bool(data.get("away")))
 
             elif msg_type == "message":
+                if not check_rate_limit(f"ws:msg:{user['id']}", 10, 10):
+                    await ws.send_json({"type": "error", "detail": "Envoi trop rapide, ralentis un peu."})
+                    continue
                 channel_id = int(data.get("channel_id", 0))
                 content = str(data.get("content", "")).strip()
                 if not content or len(content) > 4000:
@@ -1258,8 +1348,8 @@ async def websocket_endpoint(ws: WebSocket):
                 else:
                     await manager.send_to_users(members, payload)
 
-                asyncio.create_task(dispatch_outgoing_webhooks(channel_id, cname or "", author, content, msg_id))
-                asyncio.create_task(dispatch_web_push(channel_id, ctype, members, user["id"], author, content, cname or ""))
+                spawn_task(dispatch_outgoing_webhooks(channel_id, cname or "", author, content, msg_id))
+                spawn_task(dispatch_web_push(channel_id, ctype, members, user["id"], author, content, cname or ""))
 
             elif msg_type == "typing":
                 channel_id = int(data.get("channel_id", 0))

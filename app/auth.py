@@ -5,17 +5,33 @@ import bcrypt
 import jwt
 from fastapi import HTTPException, Request, status
 
+from .database import get_db
+
 DATA_DIR = os.getenv("DATA_DIR", "/data")
 COOKIE_NAME = "conv_token"
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
 ALGORITHM = "HS256"
 TOKEN_TTL_DAYS = 7
 
+_WEAK_SECRETS = {
+    "change-moi-par-une-cle-aleatoire",
+    "changeme",
+    "secret",
+    "secret_key",
+    "password",
+    "default",
+}
+
 
 def _load_secret_key() -> str:
     env_key = os.getenv("SECRET_KEY")
-    if env_key:
-        return env_key
+    if env_key is not None:
+        cleaned = env_key.strip()
+        if len(cleaned) < 32 or cleaned.lower() in _WEAK_SECRETS:
+            raise RuntimeError(
+                "SECRET_KEY invalide : doit contenir au moins 32 caractères aléatoires (placeholder refusé)."
+            )
+        return cleaned
     os.makedirs(DATA_DIR, exist_ok=True)
     key_file = os.path.join(DATA_DIR, ".secret_key")
     if os.path.exists(key_file):
@@ -58,11 +74,24 @@ def decode_token(token: str) -> dict | None:
         return None
 
 
-def get_current_user(request: Request) -> dict:
+async def get_current_user(request: Request) -> dict:
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Non authentifié")
-    user = decode_token(token)
-    if not user:
+    token_data = decode_token(token)
+    if not token_data:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expirée")
-    return user
+
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT id, username, role FROM users WHERE id = ?",
+            (token_data["id"],),
+        )
+        row = await cur.fetchone()
+    finally:
+        await db.close()
+
+    if not row:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Compte inexistant ou supprimé")
+    return {"id": row["id"], "username": row["username"], "role": row["role"]}
