@@ -243,3 +243,63 @@ def test_mention_push_bypasses_busy_and_pin_rate_limit(monkeypatch):
             assert admin_client.post(f"/api/messages/{msg_id}/pin").status_code == 200
         assert admin_client.post(f"/api/messages/{msg_id}/pin").status_code == 429
 
+def test_totp_anti_replay_and_hardened_backup_codes():
+    import hashlib
+    import json
+    import sqlite3
+    import time
+    import app.database as db_mod
+    import app.main as main_mod
+    from app.totp import _hotp
+
+    with _make_client() as admin_client, _make_client() as user_client:
+        main_mod._RATE_BUCKETS.clear()
+        assert admin_client.post("/api/auth/login", json={"username": "secadmin", "password": "password123"}).status_code == 200
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+        r_reg = user_client.post(
+            "/api/auth/register",
+            json={"username": "totpreplay", "password": "password123", "invite_code": inv},
+        )
+        assert r_reg.status_code == 200
+        uid = r_reg.json()["id"]
+
+        secret = user_client.post("/api/profile/2fa/setup").json()["secret"]
+        step_now = int(time.time()) // 30
+        code_now = _hotp(secret, step_now)
+
+        # Activation consomme le compteur step_now
+        ver = user_client.post("/api/profile/2fa/verify", json={"code": code_now})
+        assert ver.status_code == 200
+        backup_codes = ver.json()["backup_codes"]
+        assert len(backup_codes) == 8
+        # Entropie 64 bits (16 caractères hexadécimaux hors tirets)
+        assert all(len(c.replace("-", "")) == 16 for c in backup_codes)
+
+        # Vérification que les empreintes en BDD ne sont pas du SHA-256 non clé
+        conn = sqlite3.connect(db_mod.DB_PATH)
+        stored_hashes = json.loads(conn.execute("SELECT totp_backup_codes FROM users WHERE id = ?", (uid,)).fetchone()[0])
+        conn.close()
+        naive_sha256 = hashlib.sha256(f"conv-2fa:{uid}:{backup_codes[0]}".encode("utf-8")).hexdigest()
+        assert naive_sha256 not in stored_hashes
+
+        # Rejeu du code d'activation (step_now) au login -> refusé (401)
+        user_client.post("/api/auth/logout")
+        assert user_client.post(
+            "/api/auth/login",
+            json={"username": "totpreplay", "password": "password123", "totp_code": code_now},
+        ).status_code == 401
+
+        # Code du créneau suivant (step_now + 1, dans la fenêtre ±1) -> accepté une fois (200)
+        code_next = _hotp(secret, step_now + 1)
+        assert user_client.post(
+            "/api/auth/login",
+            json={"username": "totpreplay", "password": "password123", "totp_code": code_next},
+        ).status_code == 200
+
+        # Rejeu immédiat de code_next -> refusé (401)
+        user_client.post("/api/auth/logout")
+        assert user_client.post(
+            "/api/auth/login",
+            json={"username": "totpreplay", "password": "password123", "totp_code": code_next},
+        ).status_code == 401
+

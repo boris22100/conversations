@@ -70,3 +70,8 @@ curl -X POST https://votre-domaine/api/webhooks/in/VOTRE_TOKEN \
 pip install -r requirements-dev.txt
 pytest -v
 ```
+
+## Sécurité & Accessibilité
+
+- Politique de sécurité et durcissement : voir [SECURITY.md](SECURITY.md).
+- Engagements et audits d'accessibilité : voir [ACCESSIBILITY.md](ACCESSIBILITY.md).

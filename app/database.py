@@ -44,6 +44,7 @@ async def init_db():
                 totp_secret TEXT NOT NULL DEFAULT '',
                 totp_enabled INTEGER NOT NULL DEFAULT 0,
                 totp_backup_codes TEXT NOT NULL DEFAULT '[]',
+                totp_last_step INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -183,6 +184,7 @@ async def init_db():
         await _add_column_if_missing(db, "users", "totp_secret TEXT NOT NULL DEFAULT ''")
         await _add_column_if_missing(db, "users", "totp_enabled INTEGER NOT NULL DEFAULT 0")
         await _add_column_if_missing(db, "users", "totp_backup_codes TEXT NOT NULL DEFAULT '[]'")
+        await _add_column_if_missing(db, "users", "totp_last_step INTEGER NOT NULL DEFAULT 0")
 
         await db.execute(
             "INSERT OR IGNORE INTO settings (key, value) VALUES ('jitsi_url', 'https://meet.jit.si')"

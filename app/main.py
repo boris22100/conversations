@@ -38,12 +38,13 @@ from .database import AVATAR_DIR, DB_PATH, UPLOAD_DIR, get_db, init_db
 from .icons import ensure_pwa_icons
 from .push import dispatch_web_push, ensure_vapid_keys, extract_mentions, get_vapid_public_key
 from .totp import (
+    consume_backup_code,
     generate_backup_codes,
     generate_totp_secret,
     get_totp_uri,
     hash_backup_code,
     render_qr_svg,
-    verify_totp_code,
+    verify_totp_step,
 )
 from .ws import manager
 
@@ -59,7 +60,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.5.1", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -590,7 +591,7 @@ async def login(payload: AuthPayload, request: Request, response: Response):
     db = await get_db()
     try:
         cur = await db.execute(
-            "SELECT id, username, display_name, bio, avatar, status, auto_away_minutes, vip_user_ids, totp_secret, totp_enabled, totp_backup_codes, password_hash, role FROM users WHERE username = ?",
+            "SELECT id, username, display_name, bio, avatar, status, auto_away_minutes, vip_user_ids, totp_secret, totp_enabled, totp_backup_codes, totp_last_step, password_hash, role FROM users WHERE username = ?",
             (payload.username.strip(),),
         )
         user = await cur.fetchone()
@@ -601,18 +602,26 @@ async def login(payload: AuthPayload, request: Request, response: Response):
             code_in = (payload.totp_code or "").strip()
             if not code_in:
                 return {"requires_2fa": True, "username": user["username"]}
-            valid_totp = verify_totp_code(user["totp_secret"], code_in)
+            valid_totp = False
+            last_step = int(user["totp_last_step"] or 0)
+            matched_step = verify_totp_step(user["totp_secret"], code_in, last_step=last_step)
+            if matched_step is not None:
+                upd = await db.execute(
+                    "UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?",
+                    (matched_step, user["id"], matched_step),
+                )
+                await db.commit()
+                valid_totp = upd.rowcount == 1
             if not valid_totp:
                 try:
                     hashes = json.loads(user["totp_backup_codes"] or "[]")
                 except Exception:
                     hashes = []
-                cand_hash = hash_backup_code(user["id"], code_in)
-                if cand_hash in hashes:
-                    hashes.remove(cand_hash)
+                remaining = consume_backup_code(user["id"], code_in, hashes)
+                if remaining is not None:
                     await db.execute(
                         "UPDATE users SET totp_backup_codes = ? WHERE id = ?",
-                        (json.dumps(hashes), user["id"]),
+                        (json.dumps(remaining), user["id"]),
                     )
                     await db.commit()
                     valid_totp = True
@@ -671,7 +680,7 @@ async def setup_2fa(user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
         await db.execute(
-            "UPDATE users SET totp_secret = ?, totp_enabled = 0, totp_backup_codes = '[]' WHERE id = ?",
+            "UPDATE users SET totp_secret = ?, totp_enabled = 0, totp_backup_codes = '[]', totp_last_step = 0 WHERE id = ?",
             (secret, user["id"]),
         )
         await db.commit()
@@ -686,19 +695,20 @@ async def verify_2fa(payload: TotpVerifyPayload, user: dict = Depends(get_curren
         raise HTTPException(429, "Trop de tentatives. Réessaie dans une minute.")
     db = await get_db()
     try:
-        cur = await db.execute("SELECT totp_secret FROM users WHERE id = ?", (user["id"],))
+        cur = await db.execute("SELECT totp_secret, totp_last_step FROM users WHERE id = ?", (user["id"],))
         row = await cur.fetchone()
         secret = row["totp_secret"] if row else ""
         if not secret:
             raise HTTPException(400, "Initialise d'abord le 2FA.")
-        if not verify_totp_code(secret, payload.code):
+        matched_step = verify_totp_step(secret, payload.code, last_step=int(row["totp_last_step"] or 0))
+        if matched_step is None:
             raise HTTPException(400, "Code à 6 chiffres invalide.")
 
         plain_codes = generate_backup_codes(8)
         hashed_codes = [hash_backup_code(user["id"], c) for c in plain_codes]
         await db.execute(
-            "UPDATE users SET totp_enabled = 1, totp_backup_codes = ? WHERE id = ?",
-            (json.dumps(hashed_codes), user["id"]),
+            "UPDATE users SET totp_enabled = 1, totp_last_step = ?, totp_backup_codes = ? WHERE id = ?",
+            (matched_step, json.dumps(hashed_codes), user["id"]),
         )
         await db.commit()
         await manager.broadcast_all({"type": "channels_refresh"})
@@ -716,7 +726,7 @@ async def disable_2fa(payload: TotpDisablePayload, user: dict = Depends(get_curr
         if not row or not verify_password(payload.password, row["password_hash"]):
             raise HTTPException(400, "Mot de passe incorrect.")
         await db.execute(
-            "UPDATE users SET totp_secret = '', totp_enabled = 0, totp_backup_codes = '[]' WHERE id = ?",
+            "UPDATE users SET totp_secret = '', totp_enabled = 0, totp_backup_codes = '[]', totp_last_step = 0 WHERE id = ?",
             (user["id"],),
         )
         await db.commit()
@@ -979,7 +989,7 @@ async def admin_reset_user_2fa(target_id: int, user: dict = Depends(require_admi
         if not await cur.fetchone():
             raise HTTPException(404, "Utilisateur introuvable.")
         await db.execute(
-            "UPDATE users SET totp_secret = '', totp_enabled = 0, totp_backup_codes = '[]' WHERE id = ?",
+            "UPDATE users SET totp_secret = '', totp_enabled = 0, totp_backup_codes = '[]', totp_last_step = 0 WHERE id = ?",
             (target_id,),
         )
         await db.commit()

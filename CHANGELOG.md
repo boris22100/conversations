@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.5.1] - 2026-12-02
+
+### Sécurité & Documentation
+- **Anti-rejeu TOTP atomique** : enregistrement du dernier créneau validé (`users.totp_last_step`) empêchant toute réutilisation d'un code à 6 chiffres déjà consommé (y compris lors de requêtes concurrentes).
+- **Durcissement des codes de secours 2FA** : passage à 64 bits d'entropie (`XXXX-XXXX-XXXX-XXXX`) et hachage en **HMAC-SHA256 clé** vérifié à temps constant (`hmac.compare_digest`).
+- **Gouvernance** : ajout des fichiers `SECURITY.md` et `ACCESSIBILITY.md`.
+
 ## [0.5.0] - 2026-12-02
 
 ### Ajouté

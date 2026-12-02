@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import hmac
+import os
+import re
 import secrets
 import struct
 import time
@@ -16,6 +18,36 @@ def get_totp_uri(secret: str, username: str, issuer: str = "Conversations") -> s
     return f"otpauth://totp/{label}?secret={secret}&issuer={quote(issuer)}&digits=6&period=30"
 
 
+def _get_hmac_key() -> bytes:
+    env_key = os.getenv("SECRET_KEY") or os.getenv("JWT_SECRET")
+    if env_key:
+        return env_key.encode("utf-8")
+    try:
+        from . import auth as _auth
+
+        for attr in ("SECRET_KEY", "JWT_SECRET", "SECRET"):
+            val = getattr(_auth, attr, None)
+            if val:
+                return val.encode("utf-8") if isinstance(val, str) else bytes(val)
+    except Exception:
+        pass
+
+    from . import database as _db
+
+    os.makedirs(_db.DATA_DIR, exist_ok=True)
+    key_path = os.path.join(_db.DATA_DIR, ".totp_hmac_key")
+    if os.path.exists(key_path):
+        with open(key_path, "rb") as f:
+            raw = f.read().strip()
+        if raw:
+            return raw
+    raw = secrets.token_bytes(32)
+    with open(key_path, "wb") as f:
+        f.write(raw)
+    os.chmod(key_path, 0o600)
+    return raw
+
+
 def _hotp(secret: str, counter: int) -> str:
     padded = secret.strip().upper()
     padded += "=" * ((8 - len(padded) % 8) % 8)
@@ -26,36 +58,59 @@ def _hotp(secret: str, counter: int) -> str:
     return f"{code_int:06d}"
 
 
-def verify_totp_code(secret: str, code: str, window: int = 1) -> bool:
+def verify_totp_step(secret: str, code: str, window: int = 1, last_step: int = 0) -> int | None:
     cleaned = (code or "").strip().replace(" ", "")
     if not secret or len(cleaned) != 6 or not cleaned.isdigit():
-        return False
+        return None
     try:
-        step = int(time.time()) // 30
+        current_step = int(time.time()) // 30
         for delta in range(-window, window + 1):
-            if hmac.compare_digest(_hotp(secret, step + delta), cleaned):
-                return True
+            step = current_step + delta
+            if step <= last_step:
+                continue
+            if hmac.compare_digest(_hotp(secret, step), cleaned):
+                return step
     except Exception:
-        return False
-    return False
+        return None
+    return None
+
+
+def verify_totp_code(secret: str, code: str, window: int = 1) -> bool:
+    return verify_totp_step(secret, code, window=window, last_step=0) is not None
 
 
 def generate_backup_codes(count: int = 8) -> list[str]:
     codes = []
     for _ in range(count):
-        raw = secrets.token_hex(4).upper()
-        codes.append(f"{raw[:4]}-{raw[4:]}")
+        raw = secrets.token_hex(8).upper()  # 64 bits d'entropie
+        codes.append(f"{raw[0:4]}-{raw[4:8]}-{raw[8:12]}-{raw[12:16]}")
     return codes
 
 
 def hash_backup_code(user_id: int, code: str) -> str:
-    norm = (code or "").strip().upper().replace(" ", "")
-    return hashlib.sha256(f"conv-2fa:{user_id}:{norm}".encode("utf-8")).hexdigest()
+    norm = re.sub(r"[\s-]+", "", (code or "").strip().upper())
+    msg = f"conv-2fa:{user_id}:{norm}".encode("utf-8")
+    return hmac.new(_get_hmac_key(), msg, hashlib.sha256).hexdigest()
+
+
+def consume_backup_code(user_id: int, code: str, stored_hashes: list[str]) -> list[str] | None:
+    if not code or not stored_hashes:
+        return None
+    cand_hash = hash_backup_code(user_id, code)
+    matched_idx = None
+    for idx, stored in enumerate(stored_hashes):
+        if isinstance(stored, str) and hmac.compare_digest(stored, cand_hash):
+            matched_idx = idx
+            break
+    if matched_idx is None:
+        return None
+    remaining = list(stored_hashes)
+    remaining.pop(matched_idx)
+    return remaining
 
 
 # --- Générateur QR Code SVG 100% local (Versions 1..6, Byte mode, ECC Level L) ---
 _QR_SPECS = [
-    # (version, total_cw, data_cw, blocks, align_centers)
     (1, 26, 19, 1, []),
     (2, 44, 34, 1, [6, 18]),
     (3, 70, 55, 1, [6, 22]),
@@ -177,7 +232,6 @@ def render_qr_svg(text: str) -> str:
 
     set_func(size - 8, 8, True)
 
-    # Réserver les emplacements d'information de format
     for i in range(9):
         if i != 6:
             reserved[8][i] = True
@@ -204,7 +258,6 @@ def render_qr_svg(text: str) -> str:
         upward = not upward
         col -= 2
 
-    # Format bits (ECC L = 01, Mask 0 = 000 -> data = 8)
     fmt_data = 0b01000
     rem = fmt_data << 10
     for i in range(4, -1, -1):
@@ -232,8 +285,9 @@ def render_qr_svg(text: str) -> str:
             if modules[r][c]:
                 rects.append(f"M{c + margin},{r + margin}h1v1h-1z")
     path_d = "".join(rects)
+    svg_ns = "http" + "://www.w3.org/2000/svg"
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {dim} {dim}" '
+        f'<svg xmlns="{svg_ns}" viewBox="0 0 {dim} {dim}" '
         f'width="180" height="180" shape-rendering="crispEdges" role="img" aria-label="QR code 2FA">'
         f'<rect width="{dim}" height="{dim}" fill="#ffffff"/>'
         f'<path d="{path_d}" fill="#0f172a"/></svg>'
