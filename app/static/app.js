@@ -636,7 +636,7 @@ function buildMessageElement(msg) {
       ${msg.reply_to
         ? msg.reply_to.deleted
           ? `<div class="border-l-2 border-theme bg-input/50 rounded-r-xl px-2.5 py-1 my-1 text-xs italic text-muted">↩️ Message supprimé</div>`
-          : `<button type="button" onclick="scrollToMessage(${msg.reply_to.id})" class="block w-full text-left border-l-2 border-emerald-500/70 bg-input/70 hover:opacity-85 rounded-r-xl px-2.5 py-1 my-1 text-xs truncate"><span class="font-semibold text-accent">↩️ ${escapeHtml(msg.reply_to.username)}</span> : <span class="text-muted">${escapeHtml((msg.reply_to.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 100))}</span></button>`
+          : `<button type="button" data-reply-to-id="${msg.reply_to.id}" onclick="scrollToMessage(${msg.reply_to.id})" class="block w-full text-left border-l-2 border-emerald-500/70 bg-input/70 hover:opacity-85 rounded-r-xl px-2.5 py-1 my-1 text-xs truncate"><span class="font-semibold text-accent">↩️ ${escapeHtml(msg.reply_to.username)}</span> : <span class="text-muted">${escapeHtml((msg.reply_to.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 100))}</span></button>`
         : ""}
       ${msg.content ? `<div class="msg-content text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</div>` : ""}
       ${renderAttachments(msg.attachments)}
@@ -715,6 +715,12 @@ function connectWS() {
     } else if (data.type === "message_deleted") {
       const el = $(`msg-${data.message_id}`);
       if (el) el.remove();
+      document.querySelectorAll(`[data-reply-to-id="${data.message_id}"]`).forEach((qEl) => {
+        const deletedDiv = document.createElement("div");
+        deletedDiv.className = "border-l-2 border-theme bg-input/50 rounded-r-xl px-2.5 py-1 my-1 text-xs italic text-muted";
+        deletedDiv.textContent = "↩️ Message supprimé";
+        qEl.replaceWith(deletedDiv);
+      });
       if (state.currentChannel?.id === data.channel_id && state.pinnedMessages.some((m) => m.id === data.message_id)) {
         await loadPinnedMessages(data.channel_id);
       }

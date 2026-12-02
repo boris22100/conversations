@@ -70,7 +70,7 @@ async def init_db():
                 webhook_name TEXT,
                 edited_at TEXT,
                 pinned INTEGER NOT NULL DEFAULT 0,
-                reply_to_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+                reply_to_id INTEGER,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -179,7 +179,7 @@ async def init_db():
         await _add_column_if_missing(db, "messages", "webhook_name TEXT")
         await _add_column_if_missing(db, "messages", "edited_at TEXT")
         await _add_column_if_missing(db, "messages", "pinned INTEGER NOT NULL DEFAULT 0")
-        await _add_column_if_missing(db, "messages", "reply_to_id INTEGER REFERENCES messages(id) ON DELETE SET NULL")
+        await _add_column_if_missing(db, "messages", "reply_to_id INTEGER")
         await _add_column_if_missing(db, "users", "totp_secret TEXT NOT NULL DEFAULT ''")
         await _add_column_if_missing(db, "users", "totp_enabled INTEGER NOT NULL DEFAULT 0")
         await _add_column_if_missing(db, "users", "totp_backup_codes TEXT NOT NULL DEFAULT '[]'")
