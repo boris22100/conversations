@@ -2,6 +2,15 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.3.4] - 2026-12-02
+
+### Corrigé
+- **Suppression d'utilisateur (contrainte FK `channels.created_by`)** : détachement automatique (`created_by = NULL`) des canaux créés par l'utilisateur avant sa suppression, nettoyage des DM orphelins et suppression de son fichier avatar sur disque (corrige l'erreur HTTP 500 `IntegrityError`).
+
+### Green IT & Accessibilité
+- **Compression & Cache** : ajout de `GZipMiddleware` (`minimum_size=1024`) et d'un en-tête `Cache-Control: public, max-age=86400` sur les ressources `/static/*`.
+- **Navigation clavier & lecteurs d'écran** : fermeture des modales et du sélecteur d'emojis avec la touche `Échap` et ajout d'`aria-label` explicites sur les boutons emojis.
+
 ## [0.3.3] - 2026-12-02
 
 ### Correctifs

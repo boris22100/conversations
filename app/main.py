@@ -1,3 +1,4 @@
+from fastapi.middleware.gzip import GZipMiddleware
 from io import BytesIO
 from PIL import Image, ImageOps
 
@@ -50,7 +51,8 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.3.3", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.3.4", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 
@@ -177,6 +179,8 @@ def is_valid_emoji(value: str) -> bool:
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
     response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=86400")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -821,19 +825,28 @@ async def update_user_role(target_id: int, payload: RoleUpdate, user: dict = Dep
 async def delete_user(target_id: int, user: dict = Depends(require_admin)):
     if target_id == user["id"]:
         raise HTTPException(400, "Tu ne peux pas supprimer ton propre compte.")
-
     db = await get_db()
     try:
+        cur = await db.execute("SELECT avatar FROM users WHERE id = ?", (target_id,))
+        target_row = await cur.fetchone()
+        if not target_row:
+            raise HTTPException(404, "Utilisateur introuvable.")
+        old_avatar = target_row["avatar"]
+
+        await db.execute("UPDATE channels SET created_by = NULL WHERE created_by = ?", (target_id,))
         await db.execute("DELETE FROM users WHERE id = ?", (target_id,))
+        await db.execute(
+            "DELETE FROM channels WHERE type = 'dm' AND id NOT IN (SELECT DISTINCT channel_id FROM channel_members)"
+        )
         await db.commit()
     finally:
         await db.close()
 
-    for ws in list(manager.active.get(target_id, [])):
-        try:
-            await ws.close(code=1008)
-        except Exception:
-            pass
+    if old_avatar:
+        old_path = os.path.join(AVATAR_DIR, os.path.basename(old_avatar))
+        if os.path.exists(old_path):
+            await asyncio.to_thread(os.remove, old_path)
+
     await manager.broadcast_all({"type": "channels_refresh"})
     return {"ok": True}
 

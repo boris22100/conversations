@@ -150,3 +150,33 @@ def test_single_use_invite_and_admin_channel_deletion():
         # L'admin peut supprimer le canal depuis l'administration (200)
         assert admin_client.delete(f"/api/channels/{ch_id}").status_code == 200
 
+def test_delete_user_who_created_channel_and_self_dm():
+    with _make_client() as admin_client, _make_client() as creator_client:
+        admin_client.post("/api/auth/login", json={"username": "secadmin", "password": "password123"})
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+
+        r_reg = creator_client.post(
+            "/api/auth/register",
+            json={"username": "creatoruser", "password": "password123", "invite_code": inv},
+        )
+        assert r_reg.status_code == 200
+        creator_id = r_reg.json()["id"]
+
+        # L'utilisateur crée un canal public et ouvre ses notes personnelles (self-DM)
+        ch_res = creator_client.post("/api/channels", json={"name": "projet-surviving", "type": "public", "member_ids": []})
+        assert ch_res.status_code == 200
+        surviving_ch_id = ch_res.json()["id"]
+
+        dm_res = creator_client.post(f"/api/dm/{creator_id}")
+        assert dm_res.status_code == 200
+        self_dm_id = dm_res.json()["id"]
+
+        # L'admin supprime cet utilisateur -> 200 OK (plus d'IntegrityError 500)
+        del_res = admin_client.delete(f"/api/admin/users/{creator_id}")
+        assert del_res.status_code == 200
+
+        # Le canal public survit (created_by = NULL) tandis que le self-DM orphelin est nettoyé
+        chans = admin_client.get("/api/channels").json()
+        assert any(c["id"] == surviving_ch_id for c in chans)
+        assert not any(c["id"] == self_dm_id for c in chans)
+

@@ -392,7 +392,7 @@ function appendMessage(msg) {
   div.className = "group relative flex items-start gap-3 item-hover px-3 py-2 rounded-2xl transition";
   div.innerHTML = `
     <div class="hidden group-hover:flex absolute right-3 -top-3 bg-surface border border-theme rounded-full px-1.5 py-0.5 gap-0.5 shadow-lg">
-      ${QUICK_REACTIONS.map((e) => `<button onclick="toggleReaction(${msg.id}, '${e}')" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
+      ${QUICK_REACTIONS.map((e) => `<button aria-label="Réagir avec ${e}" title="Réagir avec ${e}" onclick="toggleReaction(${msg.id}, '${e}')" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
       ${canDelete ? `<button onclick="deleteMessage(${msg.id})" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
     </div>
     ${!msg.is_webhook && msg.avatar_url
@@ -839,3 +839,13 @@ $("btn-push").onclick = async () => {
 initPushUI();
 
 boot();
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  ["modal-channel", "modal-profile", "modal-admin"].forEach((id) => {
+    const el = $(id);
+    if (el && !el.classList.contains("hidden")) el.classList.add("hidden");
+  });
+  const picker = $("emoji-picker");
+  if (picker && !picker.classList.contains("hidden")) picker.classList.add("hidden");
+});
