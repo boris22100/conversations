@@ -69,6 +69,7 @@ async def init_db():
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 content TEXT NOT NULL,
                 webhook_name TEXT,
+                webhook_id INTEGER REFERENCES incoming_webhooks(id) ON DELETE SET NULL,
                 edited_at TEXT,
                 pinned INTEGER NOT NULL DEFAULT 0,
                 reply_to_id INTEGER,
@@ -144,6 +145,7 @@ async def init_db():
                 channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
                 token TEXT UNIQUE NOT NULL,
+                avatar TEXT NOT NULL DEFAULT '',
                 created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
@@ -185,6 +187,8 @@ async def init_db():
         await _add_column_if_missing(db, "users", "totp_enabled INTEGER NOT NULL DEFAULT 0")
         await _add_column_if_missing(db, "users", "totp_backup_codes TEXT NOT NULL DEFAULT '[]'")
         await _add_column_if_missing(db, "users", "totp_last_step INTEGER NOT NULL DEFAULT 0")
+        await _add_column_if_missing(db, "incoming_webhooks", "avatar TEXT NOT NULL DEFAULT ''")
+        await _add_column_if_missing(db, "messages", "webhook_id INTEGER REFERENCES incoming_webhooks(id) ON DELETE SET NULL")
 
         await db.execute(
             "INSERT OR IGNORE INTO settings (key, value) VALUES ('jitsi_url', 'https://meet.jit.si')"

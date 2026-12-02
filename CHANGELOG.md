@@ -2,6 +2,14 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.5.4] - 2026-12-03
+
+### Ajouté
+- **Icône de profil pour les webhooks entrants** : téléversement et suppression d'une icône locale (PNG, JPEG, WebP, GIF, max 2 Mo, sans lien externe) depuis la modale Administration, affichée en temps réel et dans l'historique des messages du webhook (avec nettoyage automatique du fichier disque).
+
+### Accessibilité
+- **Contraste des avatars webhook par défaut** : passage du fond d'initiales webhook à `#b45309` (`5.02:1` avec texte blanc, WCAG 2.1 AA).
+
 ## [0.5.3] - 2026-12-03
 
 ### Amélioré

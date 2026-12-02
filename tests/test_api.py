@@ -456,3 +456,53 @@ def test_incoming_webhook_multi_format_maintenant_and_generic():
         assert any("**Backup**" in m and "Terminé" in m for m in msgs)
         assert any("```json" in m and '"custom_key": 42' in m for m in msgs)
 
+def test_incoming_webhook_custom_avatar_lifecycle():
+    import base64
+
+    # PNG valide 1x1 pixel
+    tiny_png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+
+    with TestClient(app) as client:
+        assert client.post("/api/auth/login", json={"username": "admin", "password": "password123"}).status_code == 200
+        ch_id = client.post("/api/channels", json={"name": "wh-icons", "type": "public", "member_ids": []}).json()["id"]
+        hook = client.post("/api/admin/webhooks/incoming", json={"channel_id": ch_id, "name": "Maintenant"}).json()
+        wh_id, token = hook["id"], hook["token"]
+
+        # Rejet d'un SVG / fichier non image (anti-XSS)
+        r_bad = client.post(
+            f"/api/admin/webhooks/incoming/{wh_id}/avatar",
+            files={"file": ("evil.svg", b"<svg onload=alert(1)></svg>", "image/svg+xml")},
+        )
+        assert r_bad.status_code == 400
+
+        # Upload d'une icône PNG valide
+        r_up = client.post(
+            f"/api/admin/webhooks/incoming/{wh_id}/avatar",
+            files={"file": ("maintenant.png", tiny_png, "image/png")},
+        )
+        assert r_up.status_code == 200
+        avatar_url = r_up.json()["avatar_url"]
+        assert avatar_url.startswith("/api/avatars/")
+
+        # L'icône est servie en 200 et remontée dans la liste admin
+        r_img = client.get(avatar_url)
+        assert r_img.status_code == 200
+        assert r_img.headers.get("content-type", "").startswith("image/")
+        wh_list = client.get("/api/admin/webhooks/incoming").json()
+        assert next(w for w in wh_list if w["id"] == wh_id)["avatar_url"] == avatar_url
+
+        # Un message envoyé via le webhook expose avatar_url dans l'historique
+        assert client.post(f"/api/webhooks/in/{token}", json={"text": "Test icône"}).status_code == 200
+        msgs = client.get(f"/api/channels/{ch_id}/messages").json()
+        wh_msg = next(m for m in msgs if m["content"] == "Test icône")
+        assert wh_msg["is_webhook"] == 1
+        assert wh_msg["avatar_url"] == avatar_url
+
+        # Suppression de l'icône -> plus de 404 sur le message et fichier nettoyé
+        assert client.delete(f"/api/admin/webhooks/incoming/{wh_id}/avatar").status_code == 200
+        msgs_after = client.get(f"/api/channels/{ch_id}/messages").json()
+        assert next(m for m in msgs_after if m["content"] == "Test icône")["avatar_url"] == ""
+        assert client.get(avatar_url).status_code == 404
+

@@ -60,7 +60,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.5.3", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.5.4", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -360,10 +360,36 @@ async def enrich_messages(db, rows: list[dict]) -> list[dict]:
                 "deleted": False,
             }
 
+    wh_ids = sorted({int(r["webhook_id"]) for r in rows if r.get("webhook_id")})
+    wh_avatar_map: dict[int, str] = {}
+    if wh_ids:
+        w_ph = ",".join("?" * len(wh_ids))
+        w_cur = await db.execute(f"SELECT id, avatar FROM incoming_webhooks WHERE id IN ({w_ph})", wh_ids)
+        for wr in await w_cur.fetchall():
+            wh_avatar_map[wr["id"]] = format_avatar_url(wr["avatar"])
+
+    legacy_wh_chans = sorted({int(r["channel_id"]) for r in rows if r.get("is_webhook") and not r.get("webhook_id")})
+    wh_name_avatar_map: dict[tuple[int, str], str] = {}
+    if legacy_wh_chans:
+        wc_ph = ",".join("?" * len(legacy_wh_chans))
+        wc_cur = await db.execute(
+            f"SELECT channel_id, name, avatar FROM incoming_webhooks WHERE channel_id IN ({wc_ph}) AND avatar != ''",
+            legacy_wh_chans,
+        )
+        for wr in await wc_cur.fetchall():
+            wh_name_avatar_map[(wr["channel_id"], wr["name"])] = format_avatar_url(wr["avatar"])
+
     for row in rows:
         row["attachments"] = att_map.get(row["id"], [])
         row["reactions"] = react_map.get(row["id"], {})
-        row["avatar_url"] = "" if row.get("is_webhook") else avatar_map.get(row["user_id"], "")
+        if row.get("is_webhook"):
+            wid = row.get("webhook_id")
+            if wid:
+                row["avatar_url"] = wh_avatar_map.get(int(wid), "")
+            else:
+                row["avatar_url"] = wh_name_avatar_map.get((row["channel_id"], row.get("username", "")), "")
+        else:
+            row["avatar_url"] = avatar_map.get(row["user_id"], "")
         rid = row.get("reply_to_id")
         if rid:
             parent = reply_map.get(int(rid))
@@ -1262,7 +1288,7 @@ async def get_messages(
                 SELECT m.id, m.channel_id, m.user_id,
                        COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
                        CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
-                       m.content, m.edited_at, m.pinned, m.reply_to_id, m.created_at
+                       m.content, m.edited_at, m.pinned, m.webhook_id, m.reply_to_id, m.created_at
                 FROM messages m
                 JOIN users u ON u.id = m.user_id
                 WHERE m.channel_id = ? AND m.id < ?
@@ -1277,7 +1303,7 @@ async def get_messages(
                 SELECT m.id, m.channel_id, m.user_id,
                        COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
                        CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
-                       m.content, m.edited_at, m.pinned, m.reply_to_id, m.created_at
+                       m.content, m.edited_at, m.pinned, m.webhook_id, m.reply_to_id, m.created_at
                 FROM messages m
                 JOIN users u ON u.id = m.user_id
                 WHERE m.channel_id = ?
@@ -1370,7 +1396,7 @@ async def list_pinned_messages(channel_id: int, user: dict = Depends(get_current
             SELECT m.id, m.channel_id, m.user_id,
                    COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
                    CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
-                   m.content, m.edited_at, m.pinned, m.reply_to_id, m.created_at
+                   m.content, m.edited_at, m.pinned, m.webhook_id, m.reply_to_id, m.created_at
             FROM messages m
             JOIN users u ON u.id = m.user_id
             WHERE m.channel_id = ? AND m.pinned = 1
@@ -1679,14 +1705,69 @@ async def search_messages(
 
 
 # --- Webhooks Entrants ---
+def _remove_avatar_file(filename: str) -> None:
+    if not filename:
+        return
+    base = os.path.basename(filename)
+    path = os.path.join(str(AVATAR_DIR), base)
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def _save_webhook_icon_bytes(webhook_id: int, raw: bytes) -> str:
+    if not raw or len(raw) > 2 * 1024 * 1024:
+        raise HTTPException(400, "Image vide ou trop volumineuse (max 2 Mo).")
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        ext = "png"
+    elif raw.startswith(b"\xff\xd8\xff"):
+        ext = "jpg"
+    elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        ext = "webp"
+    elif raw.startswith((b"GIF87a", b"GIF89a")):
+        ext = "gif"
+    else:
+        raise HTTPException(400, "Format d'image non supporté (PNG, JPEG, WebP ou GIF uniquement).")
+
+    os.makedirs(str(AVATAR_DIR), exist_ok=True)
+    out_bytes = raw
+    try:
+        import io
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(raw)) as img:
+            img = ImageOps.exif_transpose(img).convert("RGBA")
+            img = ImageOps.fit(img, (256, 256), method=Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="WEBP", quality=85, method=4)
+            out_bytes = buf.getvalue()
+            ext = "webp"
+    except ImportError:
+        pass
+    except Exception:
+        raise HTTPException(400, "Fichier image corrompu ou invalide.")
+
+    fname = f"wh_{webhook_id}_{secrets.token_hex(6)}.{ext}"
+    with open(os.path.join(str(AVATAR_DIR), fname), "wb") as f:
+        f.write(out_bytes)
+    return fname
+
+
 @app.get("/api/admin/webhooks/incoming")
 async def list_incoming_webhooks(user: dict = Depends(require_admin)):
     db = await get_db()
     try:
         cur = await db.execute(
-            "SELECT w.id, w.name, w.token, w.channel_id, c.name as channel_name, w.created_at FROM incoming_webhooks w JOIN channels c ON c.id = w.channel_id ORDER BY w.id DESC"
+            "SELECT w.id, w.name, w.token, w.avatar, w.channel_id, c.name as channel_name, w.created_at FROM incoming_webhooks w JOIN channels c ON c.id = w.channel_id ORDER BY w.id DESC"
         )
-        return [dict(r) for r in await cur.fetchall()]
+        rows = []
+        for r in await cur.fetchall():
+            d = dict(r)
+            d["avatar_url"] = format_avatar_url(d.pop("avatar", ""))
+            rows.append(d)
+        return rows
     finally:
         await db.close()
 
@@ -1701,7 +1782,48 @@ async def create_incoming_webhook(payload: IncomingWebhookCreate, user: dict = D
     try:
         cur = await db.execute("INSERT INTO incoming_webhooks (channel_id, name, token, created_by) VALUES (?, ?, ?, ?)", (payload.channel_id, name, token, user["id"]))
         await db.commit()
-        return {"id": cur.lastrowid, "name": name, "token": token, "channel_id": payload.channel_id}
+        return {"id": cur.lastrowid, "name": name, "token": token, "channel_id": payload.channel_id, "avatar_url": ""}
+    finally:
+        await db.close()
+
+
+@app.post("/api/admin/webhooks/incoming/{webhook_id}/avatar")
+async def upload_incoming_webhook_avatar(
+    webhook_id: int,
+    file: UploadFile = File(...),
+    user: dict = Depends(require_admin),
+):
+    raw = await file.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise HTTPException(413, "Icône trop volumineuse (max 2 Mo).")
+
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT id, avatar FROM incoming_webhooks WHERE id = ?", (webhook_id,))
+        hook = await cur.fetchone()
+        if not hook:
+            raise HTTPException(404, "Webhook introuvable.")
+        fname = _save_webhook_icon_bytes(webhook_id, raw)
+        await db.execute("UPDATE incoming_webhooks SET avatar = ? WHERE id = ?", (fname, webhook_id))
+        await db.commit()
+        _remove_avatar_file(hook["avatar"])
+        return {"ok": True, "avatar_url": format_avatar_url(fname)}
+    finally:
+        await db.close()
+
+
+@app.delete("/api/admin/webhooks/incoming/{webhook_id}/avatar")
+async def delete_incoming_webhook_avatar(webhook_id: int, user: dict = Depends(require_admin)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT id, avatar FROM incoming_webhooks WHERE id = ?", (webhook_id,))
+        hook = await cur.fetchone()
+        if not hook:
+            raise HTTPException(404, "Webhook introuvable.")
+        await db.execute("UPDATE incoming_webhooks SET avatar = '' WHERE id = ?", (webhook_id,))
+        await db.commit()
+        _remove_avatar_file(hook["avatar"])
+        return {"ok": True, "avatar_url": ""}
     finally:
         await db.close()
 
@@ -1710,8 +1832,12 @@ async def create_incoming_webhook(payload: IncomingWebhookCreate, user: dict = D
 async def delete_incoming_webhook(webhook_id: int, user: dict = Depends(require_admin)):
     db = await get_db()
     try:
+        cur = await db.execute("SELECT avatar FROM incoming_webhooks WHERE id = ?", (webhook_id,))
+        hook = await cur.fetchone()
         await db.execute("DELETE FROM incoming_webhooks WHERE id = ?", (webhook_id,))
         await db.commit()
+        if hook:
+            _remove_avatar_file(hook["avatar"])
         return {"ok": True}
     finally:
         await db.close()
@@ -1830,7 +1956,7 @@ async def trigger_incoming_webhook(token: str, request: Request):
     db = await get_db()
     try:
         cur = await db.execute(
-            "SELECT w.channel_id, w.name, w.created_by, c.type FROM incoming_webhooks w JOIN channels c ON c.id = w.channel_id WHERE w.token = ?",
+            "SELECT w.id, w.channel_id, w.name, w.avatar, w.created_by, c.type FROM incoming_webhooks w JOIN channels c ON c.id = w.channel_id WHERE w.token = ?",
             (token,),
         )
         hook = await cur.fetchone()
@@ -1838,7 +1964,10 @@ async def trigger_incoming_webhook(token: str, request: Request):
             raise HTTPException(404, "Webhook introuvable.")
 
         bot_name = (custom_user or hook["name"]).strip()[:40]
-        cur = await db.execute("INSERT INTO messages (channel_id, user_id, content, webhook_name) VALUES (?, ?, ?, ?)", (hook["channel_id"], hook["created_by"], content, bot_name))
+        cur = await db.execute(
+            "INSERT INTO messages (channel_id, user_id, content, webhook_name, webhook_id) VALUES (?, ?, ?, ?, ?)",
+            (hook["channel_id"], hook["created_by"], content, bot_name, hook["id"]),
+        )
         msg_id = cur.lastrowid
         await db.commit()
 
@@ -1854,7 +1983,7 @@ async def trigger_incoming_webhook(token: str, request: Request):
 
     ws_payload = {
         "type": "message",
-        "message": {"id": msg_id, "channel_id": hook["channel_id"], "user_id": hook["created_by"], "username": bot_name, "is_webhook": True, "content": content, "mentions": sorted(extract_mentions(content)), "created_at": created_at, "attachments": [], "reactions": {}},
+        "message": {"id": msg_id, "channel_id": hook["channel_id"], "user_id": hook["created_by"], "username": bot_name, "avatar_url": format_avatar_url(hook["avatar"]), "webhook_id": hook["id"], "is_webhook": True, "content": content, "mentions": sorted(extract_mentions(content)), "created_at": created_at, "attachments": [], "reactions": {}},
     }
     if hook["type"] == "public":
         await manager.broadcast_all(ws_payload)

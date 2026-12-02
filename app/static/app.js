@@ -622,9 +622,9 @@ function buildMessageElement(msg) {
       ${canEdit ? `<button aria-label="Modifier le message" onclick="editMessage(${msg.id})" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Modifier">✏️</button>` : ""}
       ${canDelete ? `<button aria-label="Supprimer le message" onclick="deleteMessage(${msg.id})" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
     </div>
-    ${!msg.is_webhook && msg.avatar_url
+    ${msg.avatar_url
       ? `<img src="${escapeHtml(msg.avatar_url)}" alt="" class="w-9 h-9 rounded-xl object-cover shrink-0 mt-0.5 border border-theme" />`
-      : `<div class="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0 mt-0.5" style="background:${msg.is_webhook ? "#f59e0b" : getAvatarColor(msg.username)}">${getInitials(msg.username)}</div>`}
+      : `<div class="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0 mt-0.5" style="background:${msg.is_webhook ? "#b45309" : getAvatarColor(msg.username)}">${getInitials(msg.username)}</div>`}
     <div class="flex-1 min-w-0">
       <div class="flex items-baseline gap-2">
         <span class="font-semibold text-sm ${msg.is_webhook ? "text-amber-400" : "text-accent"}">${escapeHtml(msg.username)}</span>
@@ -1164,7 +1164,49 @@ async function loadAdminData() {
     const url = `${location.origin}/api/webhooks/in/${w.token}`;
     const div = document.createElement("div");
     div.className = "flex items-center justify-between gap-2 bg-input border border-theme rounded-xl p-3";
-    div.innerHTML = `<div class="truncate"><div class="text-xs font-medium">${escapeHtml(w.name)} <span class="text-muted">→ #${escapeHtml(w.channel_name)}</span></div><div class="font-mono text-[11px] text-accent truncate">${url}</div></div><div class="flex gap-1.5 shrink-0"><button class="copy-btn px-2.5 py-1 text-xs bg-elevated rounded-lg">Copier URL</button><button class="del-btn px-2.5 py-1 text-xs bg-rose-500/15 text-rose-400 rounded-lg">Suppr.</button></div>`;
+    const avatarHtml = w.avatar_url
+      ? `<img src="${escapeHtml(w.avatar_url)}" alt="" class="w-9 h-9 rounded-xl object-cover shrink-0 border border-theme" />`
+      : `<div class="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0" style="background:#b45309">${getInitials(w.name)}</div>`;
+    div.innerHTML = `
+      <div class="flex items-center gap-2.5 min-w-0">
+        ${avatarHtml}
+        <div class="truncate">
+          <div class="text-xs font-medium">${escapeHtml(w.name)} <span class="text-muted">→ #${escapeHtml(w.channel_name)}</span></div>
+          <div class="font-mono text-[11px] text-accent truncate">${url}</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden wh-icon-input" />
+        <button type="button" class="icon-btn px-2.5 py-1 text-xs bg-elevated rounded-lg" aria-label="Définir une icône pour ${escapeHtml(w.name)}" title="Définir une icône (PNG, JPG, WebP, GIF)">Icône</button>
+        ${w.avatar_url ? `<button type="button" class="rm-icon-btn px-2 py-1 text-xs bg-elevated text-muted rounded-lg" aria-label="Retirer l'icône de ${escapeHtml(w.name)}" title="Retirer l'icône">✕</button>` : ""}
+        <button type="button" class="copy-btn px-2.5 py-1 text-xs bg-elevated rounded-lg">Copier URL</button>
+        <button type="button" class="del-btn px-2.5 py-1 text-xs bg-rose-500/15 text-rose-400 rounded-lg">Suppr.</button>
+      </div>`;
+    const fileInput = div.querySelector(".wh-icon-input");
+    div.querySelector(".icon-btn").onclick = () => fileInput.click();
+    fileInput.onchange = async () => {
+      const f = fileInput.files[0];
+      if (!f) return;
+      const fd = new FormData();
+      fd.append("file", f);
+      const res = await fetch(`/api/admin/webhooks/incoming/${w.id}/avatar`, { method: "POST", body: fd });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.detail || "Impossible d'enregistrer l'icône.");
+        fileInput.value = "";
+        return;
+      }
+      await loadAdminData();
+      if (state.currentChannelId === w.channel_id) selectChannel(w.channel_id);
+    };
+    const rmIconBtn = div.querySelector(".rm-icon-btn");
+    if (rmIconBtn) {
+      rmIconBtn.onclick = async () => {
+        await api(`/api/admin/webhooks/incoming/${w.id}/avatar`, { method: "DELETE" });
+        await loadAdminData();
+        if (state.currentChannelId === w.channel_id) selectChannel(w.channel_id);
+      };
+    }
     div.querySelector(".copy-btn").onclick = () => navigator.clipboard.writeText(url);
     div.querySelector(".del-btn").onclick = async () => { await api(`/api/admin/webhooks/incoming/${w.id}`, { method: "DELETE" }); loadAdminData(); };
     inList.appendChild(div);
