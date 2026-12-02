@@ -111,12 +111,13 @@ jobs:
           echo "Image size: ${SIZE_MB} MB"
 
       - name: Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@0.30.0
-        with:
-          image-ref: conversations:sizecheck
-          format: table
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:latest image \
+            --severity CRITICAL,HIGH \
+            --ignore-unfixed \
+            --exit-code 1 \
+            conversations:sizecheck
 
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
