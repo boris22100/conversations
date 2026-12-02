@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.4.1] - 2026-12-02
+
+### Ajouté
+- **Autocomplétion des `@mentions`** : menu contextuel interactif lors de la saisie de `@` dans la barre de message (filtrage par identifiant ou nom affiché, navigation au clavier `↑`/`↓`/`Entrée`/`Tab`/`Échap` et clic).
+- **Messages épinglés** : épinglage et désépinglage de messages importants (`POST /api/messages/{id}/pin`, `GET /api/channels/{id}/pins`) avec bandeau récapitulatif en haut du canal, défilement rapide vers le message et synchronisation temps réel WebSocket.
+
 ## [0.4.0] - 2026-12-02
 
 ### Ajouté

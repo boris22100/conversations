@@ -9,7 +9,7 @@ Messagerie temps réel auto-hébergée, légère et souveraine. Conçue dans un 
 * **Visioconférence Jitsi** : serveur Jitsi configurable depuis l'administration, création de salon en un clic dans chaque canal.
 * **Webhooks entrants & sortants** : intégration simple (n8n, monitoring, scripts) avec signature HMAC-SHA256 optionnelle (canaux publics uniquement pour les webhooks globaux).
 * **Recherche plein texte** : indexation instantanée via SQLite `FTS5`.
-* **Profil & Statuts** : photo de profil recadrée automatiquement, édition des messages, mentions `@pseudo` prioritaires, statuts En ligne, Absent, Occupé (coupe les notifications sauf contacts **VIP** et mentions), Hors ligne et absence automatique configurable.
+* **Profil & Statuts** : photo de profil recadrée automatiquement, édition des messages, autocomplétion et notifications `@pseudo` prioritaires, messages épinglés par canal, statuts En ligne, Absent, Occupé (coupe les notifications sauf contacts **VIP** et mentions), Hors ligne et absence automatique configurable.
 * **PWA & Web Push (VAPID)** : installable sur mobile/bureau avec notifications push navigateur fermé.
 * **3 thèmes** : **BoWiz** (par défaut), Sombre et Clair.
 * **Administration & Souveraineté** : invitations par lien, gestion des rôles/modération avec révocation immédiate et sauvegarde SQLite à chaud (`.db`).

@@ -51,7 +51,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.4.1", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -1095,7 +1095,7 @@ async def get_messages(
                 SELECT m.id, m.channel_id, m.user_id,
                        COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
                        CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
-                       m.content, m.edited_at, m.created_at
+                       m.content, m.edited_at, m.pinned, m.created_at
                 FROM messages m
                 JOIN users u ON u.id = m.user_id
                 WHERE m.channel_id = ? AND m.id < ?
@@ -1110,7 +1110,7 @@ async def get_messages(
                 SELECT m.id, m.channel_id, m.user_id,
                        COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
                        CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
-                       m.content, m.edited_at, m.created_at
+                       m.content, m.edited_at, m.pinned, m.created_at
                 FROM messages m
                 JOIN users u ON u.id = m.user_id
                 WHERE m.channel_id = ?
@@ -1189,6 +1189,66 @@ async def edit_message(message_id: int, payload: MessageEdit, user: dict = Depen
     else:
         await manager.send_to_users(members, event)
     return {"ok": True, "id": message_id, "content": new_content, "edited_at": edited_at}
+
+@app.get("/api/channels/{channel_id}/pins")
+async def list_pinned_messages(channel_id: int, user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        allowed, _, _, _ = await get_channel_access(db, user["id"], channel_id)
+        if not allowed:
+            raise HTTPException(403, "Accès refusé à ce canal.")
+
+        cur = await db.execute(
+            """
+            SELECT m.id, m.channel_id, m.user_id,
+                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
+                   CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
+                   m.content, m.edited_at, m.pinned, m.created_at
+            FROM messages m
+            JOIN users u ON u.id = m.user_id
+            WHERE m.channel_id = ? AND m.pinned = 1
+            ORDER BY m.id DESC
+            LIMIT 50
+            """,
+            (channel_id,),
+        )
+        rows = [dict(r) for r in await cur.fetchall()]
+        return await enrich_messages(db, rows)
+    finally:
+        await db.close()
+
+
+@app.post("/api/messages/{message_id}/pin")
+async def toggle_pin_message(message_id: int, user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT channel_id, pinned FROM messages WHERE id = ?", (message_id,))
+        msg = await cur.fetchone()
+        if not msg:
+            raise HTTPException(404, "Message introuvable.")
+
+        allowed, ctype, members, _ = await get_channel_access(db, user["id"], msg["channel_id"])
+        if not allowed:
+            raise HTTPException(403, "Accès refusé à ce canal.")
+
+        new_pinned = 0 if msg["pinned"] else 1
+        await db.execute("UPDATE messages SET pinned = ? WHERE id = ?", (new_pinned, message_id))
+        await db.commit()
+    finally:
+        await db.close()
+
+    event = {
+        "type": "pin_update",
+        "channel_id": msg["channel_id"],
+        "message_id": message_id,
+        "pinned": bool(new_pinned),
+    }
+    if ctype == "public":
+        await manager.broadcast_all(event)
+    else:
+        await manager.send_to_users(members, event)
+    return {"ok": True, "message_id": message_id, "pinned": bool(new_pinned)}
+
 
 
 @app.delete("/api/messages/{message_id}")

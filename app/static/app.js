@@ -29,6 +29,10 @@ const state = {
   inactivityTimer: null,
   currentChannel: null,
   hasMoreMessages: false,
+  pinnedMessages: [],
+  mentionCandidates: [],
+  mentionIndex: 0,
+  mentionStart: -1,
   loadingMore: false,
   unread: {},
   ws: null,
@@ -417,6 +421,7 @@ async function selectChannel(channel) {
   $("typing-indicator").textContent = "";
 
   renderSidebar();
+  await loadPinnedMessages(channel.id);
 
   const { messages, hasMore } = await fetchChannelMessages(channel.id);
   state.hasMoreMessages = hasMore;
@@ -459,6 +464,59 @@ function renderReactionsHtml(msgId, reactions = {}) {
 window.toggleReaction = async (msgId, emoji) => { await api(`/api/messages/${msgId}/reactions`, { method: "POST", body: JSON.stringify({ emoji }) }); };
 window.deleteMessage = async (msgId) => { if (!confirm("Supprimer ce message ?")) return; await api(`/api/messages/${msgId}`, { method: "DELETE" }); };
 
+window.togglePin = async (msgId) => {
+  try {
+    await api(`/api/messages/${msgId}/pin`, { method: "POST" });
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+window.scrollToMessage = (msgId) => {
+  const el = $(`msg-${msgId}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.add("ring-2", "ring-amber-400/60");
+  setTimeout(() => el.classList.remove("ring-2", "ring-amber-400/60"), 1600);
+};
+
+async function loadPinnedMessages(channelId) {
+  try {
+    state.pinnedMessages = await api(`/api/channels/${channelId}/pins`);
+  } catch {
+    state.pinnedMessages = [];
+  }
+  renderPinnedBar();
+}
+
+function renderPinnedBar() {
+  const bar = $("pinned-bar");
+  if (!bar) return;
+  if (!state.pinnedMessages.length) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML = `
+    <div class="flex items-center justify-between gap-2 mb-1">
+      <span class="font-semibold text-amber-400">📌 ${state.pinnedMessages.length} message${state.pinnedMessages.length > 1 ? "s" : ""} épinglé${state.pinnedMessages.length > 1 ? "s" : ""}</span>
+    </div>
+    <div class="max-h-24 overflow-y-auto space-y-1">
+      ${state.pinnedMessages
+        .map((m) => {
+          const preview = (m.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 110);
+          return `<div class="flex items-center justify-between gap-2 bg-input/80 border border-theme rounded-xl px-2.5 py-1">
+            <button type="button" onclick="scrollToMessage(${m.id})" class="flex-1 text-left truncate hover:opacity-80">
+              <strong class="text-accent">${escapeHtml(m.username)}</strong> : <span class="text-muted">${escapeHtml(preview)}</span>
+            </button>
+            <button type="button" aria-label="Désépingler" title="Désépingler" onclick="togglePin(${m.id})" class="text-muted hover:text-rose-400 px-1">✕</button>
+          </div>`;
+        })
+        .join("")}
+    </div>`;
+}
+
 window.editMessage = async (msgId) => {
   const el = $(`msg-${msgId}`);
   if (!el) return;
@@ -492,6 +550,7 @@ function buildMessageElement(msg) {
   div.innerHTML = `
     <div class="hidden group-hover:flex absolute right-3 -top-3 bg-surface border border-theme rounded-full px-1.5 py-0.5 gap-0.5 shadow-lg">
       ${QUICK_REACTIONS.map((e) => `<button aria-label="Réagir avec ${e}" title="Réagir avec ${e}" onclick="toggleReaction(${msg.id}, '${e}')" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
+      <button aria-label="${msg.pinned ? "Désépingler le message" : "Épingler le message"}" onclick="togglePin(${msg.id})" class="msg-pin-btn item-hover rounded-full px-1.5 py-0.5 text-xs ${msg.pinned ? "text-amber-400" : ""}" title="${msg.pinned ? "Désépingler" : "Épingler"}">📌</button>
       ${canEdit ? `<button aria-label="Modifier le message" onclick="editMessage(${msg.id})" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Modifier">✏️</button>` : ""}
       ${canDelete ? `<button aria-label="Supprimer le message" onclick="deleteMessage(${msg.id})" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
     </div>
@@ -504,6 +563,7 @@ function buildMessageElement(msg) {
         ${msg.is_webhook ? `<span class="text-[10px] px-1.5 py-0.2 bg-amber-500/20 text-amber-400 border border-amber-500/40 rounded-full font-semibold">BOT</span>` : ""}
         <span class="text-[11px] text-muted">${time}</span>
         <span class="msg-edited text-[10px] text-muted italic ${msg.edited_at ? "" : "hidden"}">(modifié)</span>
+        <span class="msg-pin-badge text-[10px] text-amber-400 font-medium ${msg.pinned ? "" : "hidden"}">📌 Épinglé</span>
       </div>
       ${msg.content ? `<p class="msg-content text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</p>` : ""}
       ${renderAttachments(msg.attachments)}
@@ -564,9 +624,27 @@ function connectWS() {
           mentioned ? "bg-emerald-500/10 border border-emerald-500/30" : "item-hover"
         }`;
       }
+    } else if (data.type === "pin_update") {
+      const el = $(`msg-${data.message_id}`);
+      if (el) {
+        const badge = el.querySelector(".msg-pin-badge");
+        if (badge) badge.classList.toggle("hidden", !data.pinned);
+        const btn = el.querySelector(".msg-pin-btn");
+        if (btn) {
+          btn.classList.toggle("text-amber-400", Boolean(data.pinned));
+          btn.title = data.pinned ? "Désépingler" : "Épingler";
+          btn.setAttribute("aria-label", data.pinned ? "Désépingler le message" : "Épingler le message");
+        }
+      }
+      if (state.currentChannel?.id === data.channel_id) {
+        await loadPinnedMessages(data.channel_id);
+      }
     } else if (data.type === "message_deleted") {
       const el = $(`msg-${data.message_id}`);
       if (el) el.remove();
+      if (state.currentChannel?.id === data.channel_id && state.pinnedMessages.some((m) => m.id === data.message_id)) {
+        await loadPinnedMessages(data.channel_id);
+      }
     } else if (data.type === "reaction_update") {
       const el = document.querySelector(`#msg-${data.message_id} .reactions-bar`);
       if (el) el.innerHTML = renderReactionsHtml(data.message_id, data.reactions);
@@ -973,4 +1051,107 @@ document.addEventListener("keydown", (e) => {
   });
   const picker = $("emoji-picker");
   if (picker && !picker.classList.contains("hidden")) picker.classList.add("hidden");
+  hideMentionPicker();
+});
+
+function hideMentionPicker() {
+  state.mentionCandidates = [];
+  state.mentionIndex = 0;
+  state.mentionStart = -1;
+  const box = $("mention-picker");
+  if (box) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+  }
+}
+
+function renderMentionPicker() {
+  const box = $("mention-picker");
+  if (!box) return;
+  if (!state.mentionCandidates.length) {
+    hideMentionPicker();
+    return;
+  }
+  box.classList.remove("hidden");
+  box.innerHTML = state.mentionCandidates
+    .map((u, idx) => {
+      const label = u.display_name || u.username;
+      const active = idx === state.mentionIndex;
+      const avatar = u.avatar_url
+        ? `<img src="${escapeHtml(u.avatar_url)}" alt="" class="w-6 h-6 rounded-lg object-cover shrink-0" />`
+        : `<span class="w-6 h-6 rounded-lg flex items-center justify-center text-[10px] font-bold text-white shrink-0" style="background:${getAvatarColor(label)}">${getInitials(label)}</span>`;
+      return `<button type="button" role="option" aria-selected="${active}" data-idx="${idx}" class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left text-xs transition ${active ? "item-active font-medium" : "item-hover"}">
+        <span class="flex items-center gap-2 truncate">${avatar}<span class="truncate">${escapeHtml(label)}</span></span>
+        <span class="text-[11px] text-muted shrink-0">@${escapeHtml(u.username)}</span>
+      </button>`;
+    })
+    .join("");
+  box.querySelectorAll("button[data-idx]").forEach((btn) => {
+    btn.onmousedown = (ev) => {
+      ev.preventDefault();
+      const chosen = state.mentionCandidates[Number(btn.dataset.idx)];
+      if (chosen) applyMention(chosen);
+    };
+  });
+}
+
+function applyMention(user) {
+  const input = $("message-input");
+  if (!input || state.mentionStart < 0) return;
+  const val = input.value;
+  const cursor = input.selectionStart ?? val.length;
+  const prefix = val.slice(0, state.mentionStart);
+  const suffix = val.slice(cursor);
+  const inserted = `@${user.username} `;
+  input.value = prefix + inserted + suffix;
+  const newPos = prefix.length + inserted.length;
+  input.setSelectionRange(newPos, newPos);
+  hideMentionPicker();
+  input.focus();
+}
+
+function updateMentionPicker() {
+  const input = $("message-input");
+  if (!input) return;
+  const cursor = input.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, cursor);
+  const match = before.match(/(?:^|[\s(>])@([a-zA-Z0-9._-]{0,24})$/);
+  if (!match) {
+    hideMentionPicker();
+    return;
+  }
+  const query = match[1].toLowerCase();
+  state.mentionStart = cursor - match[1].length - 1;
+  const others = state.users.filter((u) => u.id !== state.me?.id);
+  const selfUser = state.users.filter((u) => u.id === state.me?.id);
+  const pool = [...others, ...selfUser];
+  state.mentionCandidates = pool
+    .filter(
+      (u) =>
+        u.username.toLowerCase().includes(query) ||
+        (u.display_name || "").toLowerCase().includes(query)
+    )
+    .slice(0, 8);
+  state.mentionIndex = 0;
+  renderMentionPicker();
+}
+
+$("message-input").addEventListener("input", updateMentionPicker);
+$("message-input").addEventListener("keydown", (e) => {
+  if (!state.mentionCandidates.length) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    state.mentionIndex = (state.mentionIndex + 1) % state.mentionCandidates.length;
+    renderMentionPicker();
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    state.mentionIndex = (state.mentionIndex - 1 + state.mentionCandidates.length) % state.mentionCandidates.length;
+    renderMentionPicker();
+  } else if (e.key === "Enter" || e.key === "Tab") {
+    e.preventDefault();
+    applyMention(state.mentionCandidates[state.mentionIndex]);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    hideMentionPicker();
+  }
 });

@@ -271,3 +271,39 @@ def test_pagination_unread_persistence_and_message_edit():
         chans_after = member_client.get("/api/channels").json()
         assert next(c for c in chans_after if c["id"] == ch_id)["unread_count"] == 0
 
+def test_pin_and_unpin_messages():
+    with TestClient(app) as admin_client, TestClient(app) as outsider_client:
+        admin_client.post("/api/auth/login", json={"username": "admin", "password": "password123"})
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+        outsider_client.post("/api/auth/register", json={"username": "outsiderpin", "password": "password123", "invite_code": inv})
+
+        # Création d'un canal privé accessible uniquement à l'admin
+        priv_id = admin_client.post("/api/channels", json={"name": "pins-priv", "type": "private", "member_ids": []}).json()["id"]
+
+        with admin_client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+            ws.send_json({"type": "message", "channel_id": priv_id, "content": "Procédure de déploiement à garder"})
+            ev = ws.receive_json()
+            while ev.get("type") != "message":
+                ev = ws.receive_json()
+            msg_id = ev["message"]["id"]
+
+        # Un non-membre du canal privé ne peut ni lire les épingles ni épingler (403)
+        assert outsider_client.get(f"/api/channels/{priv_id}/pins").status_code == 403
+        assert outsider_client.post(f"/api/messages/{msg_id}/pin").status_code == 403
+
+        # L'admin épingle le message -> 200 + présent dans /pins
+        r_pin = admin_client.post(f"/api/messages/{msg_id}/pin")
+        assert r_pin.status_code == 200
+        assert r_pin.json()["pinned"] is True
+
+        pins = admin_client.get(f"/api/channels/{priv_id}/pins").json()
+        assert len(pins) == 1
+        assert pins[0]["id"] == msg_id
+
+        # Désépinglage -> 200 + liste vide
+        r_unpin = admin_client.post(f"/api/messages/{msg_id}/pin")
+        assert r_unpin.status_code == 200
+        assert r_unpin.json()["pinned"] is False
+        assert admin_client.get(f"/api/channels/{priv_id}/pins").json() == []
+
