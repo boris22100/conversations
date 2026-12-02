@@ -180,3 +180,61 @@ def test_delete_user_who_created_channel_and_self_dm():
         assert any(c["id"] == surviving_ch_id for c in chans)
         assert not any(c["id"] == self_dm_id for c in chans)
 
+def test_mention_push_bypasses_busy_and_pin_rate_limit(monkeypatch):
+    import asyncio
+    import json
+    import app.push as push_mod
+
+    with _make_client() as admin_client, _make_client() as busy_client:
+        r_admin = admin_client.post("/api/auth/login", json={"username": "secadmin", "password": "password123"})
+        assert r_admin.status_code == 200
+        admin_id = r_admin.json()["id"]
+
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+        r_busy = busy_client.post(
+            "/api/auth/register",
+            json={"username": "busytarget", "password": "password123", "invite_code": inv},
+        )
+        assert r_busy.status_code == 200
+        busy_id = r_busy.json()["id"]
+
+        # Passage en statut Occupé sans VIP + abonnement Web Push fictif
+        assert busy_client.patch("/api/profile", json={"status": "busy", "vip_user_ids": []}).status_code == 200
+        assert busy_client.post(
+            "/api/push/subscribe",
+            json={
+                "endpoint": "https://push.example.invalid/sub/busytarget",
+                "keys": {"p256dh": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfEmjB-P5s", "auth": "tBHItJI5svbpez7KI4CCXg"},
+            },
+        ).status_code == 200
+
+        sent_payloads = []
+
+        def fake_send_single_push(sub_info, payload_str, priv_path):
+            sent_payloads.append((sub_info["endpoint"], json.loads(payload_str)))
+            return True
+
+        monkeypatch.setattr(push_mod, "_send_single_push", fake_send_single_push)
+
+        # 1) Message sans mention -> bloqué par le mode Occupé
+        asyncio.run(push_mod.dispatch_web_push(1, "public", [admin_id, busy_id], admin_id, "secadmin", "Message général", "général"))
+        assert sent_payloads == []
+
+        # 2) Message avec @busytarget -> contourne le mode Occupé avec titre dédié
+        asyncio.run(push_mod.dispatch_web_push(1, "public", [admin_id, busy_id], admin_id, "secadmin", "Salut @busytarget urgent", "général"))
+        assert len(sent_payloads) == 1
+        assert "t'a mentionné" in sent_payloads[0][1]["title"]
+
+        # 3) Rate-limit sur POST /api/messages/{id}/pin (max 5/min/user)
+        with admin_client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+            ws.send_json({"type": "message", "channel_id": 1, "content": "Test rate-limit pin"})
+            ev = ws.receive_json()
+            while ev.get("type") != "message":
+                ev = ws.receive_json()
+            msg_id = ev["message"]["id"]
+
+        for _ in range(5):
+            assert admin_client.post(f"/api/messages/{msg_id}/pin").status_code == 200
+        assert admin_client.post(f"/api/messages/{msg_id}/pin").status_code == 429
+

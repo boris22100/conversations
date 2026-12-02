@@ -36,7 +36,7 @@ from .auth import (
 )
 from .database import AVATAR_DIR, DB_PATH, UPLOAD_DIR, get_db, init_db
 from .icons import ensure_pwa_icons
-from .push import dispatch_web_push, ensure_vapid_keys, get_vapid_public_key
+from .push import dispatch_web_push, ensure_vapid_keys, extract_mentions, get_vapid_public_key
 from .ws import manager
 
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "25")) * 1024 * 1024
@@ -51,7 +51,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.4.1", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.4.2", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -204,10 +204,6 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if user["role"] != "admin":
         raise HTTPException(403, "Réservé aux administrateurs.")
     return user
-
-
-def extract_mentions(content: str) -> set[str]:
-    return {m.lower() for m in re.findall(r"(?<![a-zA-Z0-9._-])@([a-zA-Z0-9._-]{3,24})", content)}
 
 
 def parse_vip_ids(raw: str | None) -> list[int]:
@@ -1220,6 +1216,9 @@ async def list_pinned_messages(channel_id: int, user: dict = Depends(get_current
 
 @app.post("/api/messages/{message_id}/pin")
 async def toggle_pin_message(message_id: int, user: dict = Depends(get_current_user)):
+    if not check_rate_limit(f"pin:user:{user['id']}", 5, 60):
+        raise HTTPException(429, "Trop d'actions d'épinglage. Réessaie dans une minute.")
+
     db = await get_db()
     try:
         cur = await db.execute("SELECT channel_id, pinned FROM messages WHERE id = ?", (message_id,))
@@ -1232,6 +1231,14 @@ async def toggle_pin_message(message_id: int, user: dict = Depends(get_current_u
             raise HTTPException(403, "Accès refusé à ce canal.")
 
         new_pinned = 0 if msg["pinned"] else 1
+        if new_pinned == 1:
+            cnt_cur = await db.execute(
+                "SELECT COUNT(*) AS c FROM messages WHERE channel_id = ? AND pinned = 1",
+                (msg["channel_id"],),
+            )
+            if (await cnt_cur.fetchone())["c"] >= 25:
+                raise HTTPException(400, "Limite de 25 messages épinglés atteinte pour ce canal.")
+
         await db.execute("UPDATE messages SET pinned = ? WHERE id = ?", (new_pinned, message_id))
         await db.commit()
     finally:
@@ -1551,7 +1558,7 @@ async def trigger_incoming_webhook(token: str, payload: IncomingWebhookTrigger):
 
     ws_payload = {
         "type": "message",
-        "message": {"id": msg_id, "channel_id": hook["channel_id"], "user_id": hook["created_by"], "username": bot_name, "is_webhook": True, "content": content, "created_at": created_at, "attachments": [], "reactions": {}},
+        "message": {"id": msg_id, "channel_id": hook["channel_id"], "user_id": hook["created_by"], "username": bot_name, "is_webhook": True, "content": content, "mentions": sorted(extract_mentions(content)), "created_at": created_at, "attachments": [], "reactions": {}},
     }
     if hook["type"] == "public":
         await manager.broadcast_all(ws_payload)

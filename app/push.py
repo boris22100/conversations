@@ -1,3 +1,4 @@
+import re
 import asyncio
 import base64
 import json
@@ -12,6 +13,10 @@ from .ws import manager
 VAPID_PRIV_PATH = os.path.join(DATA_DIR, ".vapid_private.pem")
 VAPID_PUB_PATH = os.path.join(DATA_DIR, ".vapid_public")
 VAPID_CLAIMS = {"sub": os.getenv("VAPID_SUBJECT", "mailto:admin@conversations.local")}
+
+
+def extract_mentions(content: str) -> set[str]:
+    return {m.lower() for m in re.findall(r"(?<![a-zA-Z0-9._-])@([a-zA-Z0-9._-]{3,24})", content or "")}
 
 
 def ensure_vapid_keys() -> tuple[str, str]:
@@ -78,7 +83,7 @@ async def dispatch_web_push(
         if channel_type == "public":
             cur = await db.execute(
                 """
-                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.status, u.vip_user_ids
+                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.username, u.status, u.vip_user_ids
                 FROM push_subscriptions s
                 JOIN users u ON u.id = s.user_id
                 WHERE s.user_id != ?
@@ -92,7 +97,7 @@ async def dispatch_web_push(
             placeholders = ",".join("?" * len(targets))
             cur = await db.execute(
                 f"""
-                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.status, u.vip_user_ids
+                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.username, u.status, u.vip_user_ids
                 FROM push_subscriptions s
                 JOIN users u ON u.id = s.user_id
                 WHERE s.user_id IN ({placeholders})
@@ -106,15 +111,18 @@ async def dispatch_web_push(
     if not subs:
         return
 
-    title = f"{sender_name}" + (f" (#{channel_name})" if channel_name and channel_type != "dm" else "")
+    channel_suffix = f" (#{channel_name})" if channel_name and channel_type != "dm" else ""
+    default_title = f"{sender_name}{channel_suffix}"
+    mention_title = f"{sender_name} t'a mentionné{channel_suffix}"
     body = (content or "Nouveau média reçu")[:180]
-    payload_str = json.dumps({"title": title, "body": body, "channel_id": channel_id}, ensure_ascii=False)
+    mentioned_usernames = extract_mentions(content)
 
     expired_ids: list[int] = []
     for s in subs:
+        is_mentioned = (s.get("username") or "").lower() in mentioned_usernames
         eff_status = manager.get_effective_status(s["user_id"])
         pref_status = s["status"] or "online"
-        if eff_status == "busy" or pref_status == "busy":
+        if (eff_status == "busy" or pref_status == "busy") and not is_mentioned:
             try:
                 vips = json.loads(s["vip_user_ids"] or "[]")
             except Exception:
@@ -122,6 +130,10 @@ async def dispatch_web_push(
             if sender_id not in vips:
                 continue
 
+        payload_str = json.dumps(
+            {"title": mention_title if is_mentioned else default_title, "body": body, "channel_id": channel_id},
+            ensure_ascii=False,
+        )
         sub_info = {
             "endpoint": s["endpoint"],
             "keys": {"p256dh": s["p256dh"], "auth": s["auth"]},

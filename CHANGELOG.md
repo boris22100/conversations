@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.4.2] - 2026-12-02
+
+### Corrigé & Sécurisé
+- **Notifications push sur `@mentions`** : branchement de `extract_mentions` dans `app/push.py` et l'envoi WebSocket — les utilisateurs mentionnés (`@username`) contournent désormais le statut *Occupé* et reçoivent une notification dédiée (*« t'a mentionné »*).
+- **Protection de l'épinglage** : ajout d'un rate-limit (`5 actions/min/utilisateur`) et d'un plafond de `25` messages épinglés par canal sur `POST /api/messages/{id}/pin`.
+
 ## [0.4.1] - 2026-12-02
 
 ### Ajouté
