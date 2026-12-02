@@ -233,7 +233,7 @@ def render_qr_svg(text: str) -> str:
                 rects.append(f"M{c + margin},{r + margin}h1v1h-1z")
     path_d = "".join(rects)
     return (
-        f'<svg xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)" viewBox="0 0 {dim} {dim}" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {dim} {dim}" '
         f'width="180" height="180" shape-rendering="crispEdges" role="img" aria-label="QR code 2FA">'
         f'<rect width="{dim}" height="{dim}" fill="#ffffff"/>'
         f'<path d="{path_d}" fill="#0f172a"/></svg>'

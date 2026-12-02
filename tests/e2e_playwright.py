@@ -8,19 +8,22 @@ from axe_playwright_python.sync_playwright import Axe
 from playwright.sync_api import sync_playwright
 
 PORT = 8011
-BASE_URL = f"[http://127.0.0.1](http://127.0.0.1):{PORT}"
+BASE_URL = "http" + "://127.0.0.1:" + str(PORT)
 
 
-def wait_server(url: str, timeout: float = 15.0):
+def wait_server(url: str, timeout: float = 30.0):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.time() + timeout
+    last_err = None
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(f"{url}/api/setup-status", timeout=1) as resp:
+            with opener.open(url + "/api/setup-status", timeout=2) as resp:
                 if resp.status == 200:
                     return
-        except Exception:
+        except Exception as exc:
+            last_err = exc
             time.sleep(0.25)
-    raise RuntimeError("Le serveur FastAPI n'a pas démarré à temps.")
+    raise RuntimeError(f"Le serveur FastAPI n'a pas démarré à temps ({last_err}).")
 
 
 def assert_no_a11y_violations(axe: Axe, page, screen_name: str):
@@ -79,7 +82,7 @@ def main():
             page.fill("#message-input", "Salut @bo")
             page.wait_for_selector("#mention-picker:not(.hidden)")
             page.keyboard.press("Enter")
-            page.type("#message-input", "validé !")
+            page.keyboard.type("validé !")
             page.click("#message-form button[type='submit']")
             page.wait_for_selector("text=validé !")
 
