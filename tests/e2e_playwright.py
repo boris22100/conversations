@@ -32,7 +32,8 @@ def assert_no_a11y_violations(axe: Axe, page, screen_name: str):
     blocking = [v for v in violations if v.get("impact") in ("critical", "serious", "moderate")]
     if blocking:
         details = "\n".join(
-            f"- [{v['impact']}] {v['id']}: {v['description']} ({len(v['nodes'])} éléments)"
+            f"- [{v['impact']}] {v['id']}: {v['description']} ({len(v['nodes'])} éléments) -> "
+            + "; ".join(", ".join(n.get("target", [])) for n in v.get("nodes", [])[:4])
             for v in blocking
         )
         raise AssertionError(f"Violations d'accessibilité détectées sur {screen_name} :\n{details}")
@@ -55,10 +56,10 @@ def main():
             browser = p.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
 
-            css_status = None
-            page.on("response", lambda r: globals().update(css_status=r.status) if r.url.endswith("/static/styles.css") else None)
+            css_status = {"code": None}
+            page.on("response", lambda r: css_status.update(code=r.status) if "/static/styles.css" in r.url else None)
             page.goto(BASE_URL, wait_until="networkidle")
-            assert css_status == 200, f"/static/styles.css doit être compilé avant E2E (reçu HTTP {css_status})"
+            assert css_status["code"] == 200, f"/static/styles.css doit être compilé avant E2E (reçu HTTP {css_status['code']})"
 
             # 1. Audit accessibilité de l'écran de connexion / setup
             assert_no_a11y_violations(axe, page, "Écran Auth / Setup")
@@ -114,7 +115,7 @@ def main():
             page.wait_for_timeout(150)
             assert_no_a11y_violations(axe, page, "Modale Administration (Clair)")
             page.keyboard.press("Escape")
-            page.wait_for_selector("#modal-admin.hidden")
+            page.wait_for_selector("#modal-admin", state="hidden")
 
             # 8. Modale Profil + Setup 2FA (retour BoWiz) + restauration focus
             page.click("#btn-theme")  # BoWiz
@@ -126,7 +127,7 @@ def main():
             page.wait_for_timeout(150)
             assert_no_a11y_violations(axe, page, "Modale Profil + Setup 2FA (BoWiz)")
             page.keyboard.press("Escape")
-            page.wait_for_selector("#modal-profile.hidden")
+            page.wait_for_selector("#modal-profile", state="hidden")
             assert page.evaluate("document.activeElement?.id") == "btn-profile"
 
             # 9. Modale Nouveau canal

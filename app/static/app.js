@@ -16,7 +16,7 @@ const STATUS_META = {
   busy:    { dot: "bg-rose-500",    label: "Occupé" },
   offline: { dot: "bg-zinc-500",    label: "Hors ligne" },
 };
-const AVATAR_COLORS = ["#10b981", "#0ea5e9", "#f59e0b", "#14b8a6", "#6366f1", "#ec4899"];
+const AVATAR_COLORS = ["#0f766e", "#047857", "#15803d", "#0369a1", "#1d4ed8", "#4338ca", "#6d28d9", "#7e22ce", "#be123c", "#b45309"];
 
 const state = {
   me: null,
@@ -151,7 +151,7 @@ window.copyCodeBlock = async (btn) => {
 };
 
 function formatMessageText(text) {
-  const codeBlocks = ["#0f766e", "#047857", "#15803d", "#0369a1", "#1d4ed8", "#4338ca", "#6d28d9", "#7e22ce", "#be123c", "#b45309"];
+  const codeBlocks = [];
   const inlineCodes = [];
 
   // 1. Extraction des blocs ```code```
