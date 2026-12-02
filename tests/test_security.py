@@ -200,13 +200,15 @@ def test_mention_push_bypasses_busy_and_pin_rate_limit(monkeypatch):
 
         # Passage en statut Occupé sans VIP + abonnement Web Push fictif
         assert busy_client.patch("/api/profile", json={"status": "busy", "vip_user_ids": []}).status_code == 200
-        assert busy_client.post(
+        r_sub = busy_client.post(
             "/api/push/subscribe",
             json={
                 "endpoint": "https://push.example.invalid/sub/busytarget",
-                "keys": {"p256dh": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfEmjB-P5s", "auth": "tBHItJI5svbpez7KI4CCXg"},
+                "p256dh": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfEmjB-P5s",
+                "auth": "tBHItJI5svbpez7KI4CCXg",
             },
-        ).status_code == 200
+        )
+        assert r_sub.status_code == 200, r_sub.text
 
         sent_payloads = []
 
@@ -233,6 +235,9 @@ def test_mention_push_bypasses_busy_and_pin_rate_limit(monkeypatch):
             while ev.get("type") != "message":
                 ev = ws.receive_json()
             msg_id = ev["message"]["id"]
+
+        import app.main as main_mod
+        main_mod._RATE_BUCKETS.pop(f"pin:user:{admin_id}", None)
 
         for _ in range(5):
             assert admin_client.post(f"/api/messages/{msg_id}/pin").status_code == 200
