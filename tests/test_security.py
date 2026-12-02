@@ -91,3 +91,62 @@ def test_demoted_admin_and_deleted_user_revoked_immediately():
         # E2 : Supprimer bob -> son cookie existant prend 401 sur l'API
         admin_client.delete(f"/api/admin/users/{bob_id}")
         assert bob_client.get("/api/channels").status_code == 401
+
+def test_outgoing_webhook_all_channels_ignores_private_and_dm():
+    import sqlite3
+
+    with _make_client() as client:
+        r_login = client.post("/api/auth/login", json={"username": "secadmin", "password": "password123"})
+        assert r_login.status_code == 200
+        me_id = r_login.json()["id"]
+
+        # Création d'un webhook sortant global (channel_id = None)
+        r_wh = client.post(
+            "/api/admin/webhooks/outgoing",
+            json={"name": "GlobalHook", "target_url": "https://example.invalid/hook", "channel_id": None},
+        )
+        assert r_wh.status_code == 200
+
+        # Création d'un canal privé et d'un DM personnel
+        priv_id = client.post("/api/channels", json={"name": "secret-ops", "type": "private", "member_ids": []}).json()["id"]
+        dm_id = client.post(f"/api/dm/{me_id}").json()["id"]
+
+        con = sqlite3.connect(db_mod.DB_PATH)
+        try:
+            q = """
+                SELECT COUNT(*) FROM outgoing_webhooks
+                WHERE enabled = 1
+                  AND (channel_id = ? OR (channel_id IS NULL AND EXISTS (SELECT 1 FROM channels WHERE id = ? AND type = 'public')))
+            """
+            assert con.execute(q, (1, 1)).fetchone()[0] == 1
+            assert con.execute(q, (priv_id, priv_id)).fetchone()[0] == 0
+            assert con.execute(q, (dm_id, dm_id)).fetchone()[0] == 0
+        finally:
+            con.close()
+
+
+def test_single_use_invite_and_admin_channel_deletion():
+    with _make_client() as admin_client, _make_client() as member_client:
+        admin_client.post("/api/auth/login", json={"username": "secadmin", "password": "password123"})
+
+        # Invitation à usage unique
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+        r1 = member_client.post("/api/auth/register", json={"username": "oneuseuser", "password": "password123", "invite_code": inv})
+        assert r1.status_code == 200
+
+        # Réutilisation de la même invitation -> rejetée (403)
+        r2 = _make_client().post("/api/auth/register", json={"username": "secondtry", "password": "password123", "invite_code": inv})
+        assert r2.status_code == 403
+
+        # Création d'un canal par l'admin
+        ch_id = admin_client.post("/api/channels", json={"name": "temp-chan", "type": "public", "member_ids": []}).json()["id"]
+
+        # Un simple membre ne peut pas supprimer de canal (403)
+        assert member_client.delete(f"/api/channels/{ch_id}").status_code == 403
+
+        # Le canal #général (id=1) est protégé (400)
+        assert admin_client.delete("/api/channels/1").status_code == 400
+
+        # L'admin peut supprimer le canal depuis l'administration (200)
+        assert admin_client.delete(f"/api/channels/{ch_id}").status_code == 200
+

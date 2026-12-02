@@ -231,8 +231,10 @@ function renderMeFooter() {
   const label = state.me.display_name || state.me.username;
   const eff = getEffectiveStatus(state.me.id) || state.me.status || "online";
   const meta = STATUS_META[eff] || STATUS_META.online;
+  const roleLabel = state.me.role === "admin" ? "Administrateur" : "Membre";
   $("me-username").textContent = label;
-  $("me-role").textContent = state.me.bio || meta.label;
+  $("me-role").textContent = state.me.bio ? `${roleLabel} • ${state.me.bio}` : roleLabel;
+  $("me-role").title = `${roleLabel} • ${meta.label}`;
   renderAvatarBox($("me-avatar"), label, state.me.avatar_url);
   renderAvatarBox($("prof-avatar-preview"), label, state.me.avatar_url);
   if ($("btn-avatar-delete")) $("btn-avatar-delete").classList.toggle("hidden", !state.me.avatar_url);
@@ -337,7 +339,6 @@ async function selectChannel(channel) {
   $("typing-indicator").textContent = "";
 
   const canDel = state.me.role === "admin" && channel.type !== "dm" && !(channel.name === "général" && channel.type === "public");
-  $("btn-del-channel").classList.toggle("hidden", !canDel);
 
   renderSidebar();
 
@@ -456,12 +457,6 @@ function connectWS() {
 
 // --- Jitsi, Export & Suppression Canal ---
 $("btn-jitsi").onclick = async () => { if (!state.currentChannel) return; const res = await api(`/api/channels/${state.currentChannel.id}/jitsi`, { method: "POST" }); window.open(res.url, "_blank", "noopener"); };
-$("btn-del-channel").onclick = async () => {
-  if (!state.currentChannel) return;
-  if (!confirm(`Supprimer définitivement le canal #${state.currentChannel.name} ?`)) return;
-  await api(`/api/channels/${state.currentChannel.id}`, { method: "DELETE" });
-  await refreshData();
-};
 
 // --- Envoi texte, fichiers & Vocaux ---
 $("message-form").onsubmit = (e) => {
@@ -685,15 +680,37 @@ document.querySelectorAll(".admin-tab").forEach((b) => (b.onclick = () => switch
 function populateWebhookChannels() {
   const chans = state.channels.filter((c) => c.type !== "dm");
   $("wh-in-channel").innerHTML = chans.map((c) => `<option value="${c.id}">#${escapeHtml(c.name)}</option>`).join("");
-  $("wh-out-channel").innerHTML = `<option value="">Tous les canaux</option>` + chans.map((c) => `<option value="${c.id}">#${escapeHtml(c.name)}</option>`).join("");
+  $("wh-out-channel").innerHTML = `<option value="">Tous les canaux publics</option>` + chans.map((c) => `<option value="${c.id}">#${escapeHtml(c.name)}</option>`).join("");
 }
 
 async function loadAdminData() {
+  await refreshData();
   populateWebhookChannels();
   const [users, invites, settings, whIn, whOut] = await Promise.all([
     api("/api/users"), api("/api/invites"), api("/api/settings"),
     api("/api/admin/webhooks/incoming"), api("/api/admin/webhooks/outgoing"),
   ]);
+
+  const chanList = $("admin-channels-list");
+  if (chanList) {
+    chanList.innerHTML = "";
+    state.channels
+      .filter((c) => c.type !== "dm")
+      .forEach((c) => {
+        const isGeneral = c.name === "général" && c.type === "public";
+        const div = document.createElement("div");
+        div.className = "flex items-center justify-between gap-2 bg-input border border-theme rounded-xl p-3";
+        div.innerHTML = `<div class="truncate"><div class="text-xs font-medium">#${escapeHtml(c.name)}</div><div class="text-[11px] text-muted">${c.type === "private" ? "Canal privé" : "Canal public"}</div></div>${isGeneral ? `<span class="text-[11px] text-muted">Protégé</span>` : `<button class="del-chan-btn px-2.5 py-1 text-xs bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 rounded-lg">Supprimer</button>`}`;
+        if (!isGeneral) {
+          div.querySelector(".del-chan-btn").onclick = async () => {
+            if (!confirm(`Supprimer définitivement le canal #${c.name} et tout son historique ?`)) return;
+            await api(`/api/channels/${c.id}`, { method: "DELETE" });
+            await loadAdminData();
+          };
+        }
+        chanList.appendChild(div);
+      });
+  }
 
   const memList = $("admin-members-list");
   memList.innerHTML = "";

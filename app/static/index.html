@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Conversations v0.3.1</title>
+  <title>Conversations v0.3.2</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v0.3.1</span>
+            <span class="text-xs font-mono text-muted">v0.3.2</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -61,7 +61,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v0.3.1</span>
+            <span class="text-[11px] font-mono text-muted">v0.3.2</span>
           </div>
         </div>
         <span id="ws-status" role="status" aria-label="Statut temps réel connecté" class="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Connecté"></span>
@@ -127,10 +127,6 @@
         <div class="flex items-center gap-2">
           <button id="btn-jitsi" class="px-3 py-1.5 btn-accent rounded-full text-xs font-medium transition shadow-sm" title="Lancer une visio Jitsi">
             📹 Visio
-          </button>
-
-          <button id="btn-del-channel" aria-label="Supprimer ce canal" class="hidden w-8 h-8 flex items-center justify-center bg-elevated border border-theme hover:bg-rose-500/20 hover:text-rose-400 rounded-full text-xs transition" title="Supprimer ce canal">
-            🗑️
           </button>
 
           <div class="relative w-52">
@@ -289,6 +285,7 @@
 
       <div role="tablist" aria-label="Sections d'administration" class="flex gap-1 bg-input p-1 rounded-xl border border-theme mb-4 text-xs">
         <button data-tab="members" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg font-medium">Membres & Backup</button>
+        <button data-tab="channels" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">Canaux</button>
         <button data-tab="invites" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">Invitations</button>
         <button data-tab="jitsi" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">Jitsi</button>
         <button data-tab="wh-in" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">WH Entrants</button>
@@ -305,6 +302,11 @@
             <a href="/api/admin/backup" class="px-3.5 py-2 btn-accent rounded-xl text-xs font-medium shrink-0">Télécharger .db</a>
           </div>
           <div id="admin-members-list" class="space-y-2 text-sm"></div>
+        </div>
+
+        <div id="admin-panel-channels" class="admin-panel hidden space-y-2">
+          <p class="text-xs text-muted mb-2">Gestion et suppression des canaux publics et privés (le canal principal #général est protégé).</p>
+          <div id="admin-channels-list" class="space-y-2 text-sm"></div>
         </div>
 
         <div id="admin-panel-invites" class="admin-panel hidden space-y-3">

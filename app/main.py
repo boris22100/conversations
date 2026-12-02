@@ -1,5 +1,7 @@
 from io import BytesIO
 from PIL import Image, ImageOps
+
+Image.MAX_IMAGE_PIXELS = 20_000_000
 from pathlib import Path
 from fastapi import Request
 import asyncio
@@ -48,7 +50,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.3.1", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.3.2", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 
@@ -122,6 +124,7 @@ class RoleUpdate(BaseModel):
 MAX_STORAGE_MB = int(os.getenv("MAX_STORAGE_MB", "1024"))
 MAX_STORAGE_BYTES = MAX_STORAGE_MB * 1024 * 1024
 _RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
+_RATE_BUCKET_EXPIRY: dict[str, float] = {}
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
 
 
@@ -134,12 +137,20 @@ def spawn_task(coro) -> asyncio.Task:
 
 def check_rate_limit(key: str, max_calls: int, window_sec: float) -> bool:
     now = time.monotonic()
-    bucket = [t for t in _RATE_BUCKETS[key] if now - t < window_sec]
+    if len(_RATE_BUCKETS) > 256:
+        expired = [k for k, exp in _RATE_BUCKET_EXPIRY.items() if exp <= now]
+        for k in expired:
+            _RATE_BUCKETS.pop(k, None)
+            _RATE_BUCKET_EXPIRY.pop(k, None)
+
+    bucket = [t for t in _RATE_BUCKETS.get(key, ()) if now - t < window_sec]
     if len(bucket) >= max_calls:
         _RATE_BUCKETS[key] = bucket
+        _RATE_BUCKET_EXPIRY[key] = now + window_sec
         return False
     bucket.append(now)
     _RATE_BUCKETS[key] = bucket
+    _RATE_BUCKET_EXPIRY[key] = now + window_sec
     return True
 
 
@@ -240,16 +251,14 @@ def _process_avatar_bytes(raw_bytes: bytes) -> bytes:
         return out.getvalue()
 
 
-async def get_user_avatar_url(db, user_id: int) -> str:
-    own_db = getattr(db, "_connection", None) is None
-    conn = await get_db() if own_db else db
+async def get_user_avatar_url(user_id: int) -> str:
+    db = await get_db()
     try:
-        cur = await conn.execute("SELECT avatar FROM users WHERE id = ?", (user_id,))
+        cur = await db.execute("SELECT avatar FROM users WHERE id = ?", (user_id,))
         row = await cur.fetchone()
         return format_avatar_url(row["avatar"] if row else "")
     finally:
-        if own_db:
-            await conn.close()
+        await db.close()
 
 
 async def get_user_display(db, user_id: int) -> str:
@@ -312,9 +321,16 @@ async def dispatch_outgoing_webhooks(channel_id: int, channel_name: str, usernam
             """
             SELECT target_url, trigger_word, secret
             FROM outgoing_webhooks
-            WHERE enabled = 1 AND (channel_id IS NULL OR channel_id = ?)
+            WHERE enabled = 1
+              AND (
+                channel_id = ?
+                OR (
+                  channel_id IS NULL
+                  AND EXISTS (SELECT 1 FROM channels WHERE id = ? AND type = 'public')
+                )
+              )
             """,
-            (channel_id,),
+            (channel_id, channel_id),
         )
         hooks = [dict(r) for r in await cur.fetchall()]
     finally:
@@ -422,7 +438,10 @@ async def setup_status():
 
 
 @app.post("/api/auth/register")
-async def register(payload: AuthPayload, response: Response):
+async def register(payload: AuthPayload, request: Request, response: Response):
+    client_ip = request.client.host if request.client else "unknown"
+    if not check_rate_limit(f"register:ip:{client_ip}", 15, 60):
+        raise HTTPException(429, "Trop de tentatives d'inscription. Réessaie dans une minute.")
     username = payload.username.strip()
     if not re.match(r"^[a-zA-Z0-9._-]{3,24}$", username):
         raise HTTPException(400, "Nom d'utilisateur invalide (3-24 caractères alphanumériques).")
@@ -466,10 +485,12 @@ async def register(payload: AuthPayload, response: Response):
                 (cur.lastrowid, user_id),
             )
         else:
-            await db.execute(
-                "UPDATE invites SET uses = uses + 1 WHERE code = ?",
+            cur_inv = await db.execute(
+                "UPDATE invites SET uses = uses + 1 WHERE code = ? AND (max_uses = 0 OR uses < max_uses)",
                 (payload.invite_code.strip(),),
             )
+            if cur_inv.rowcount == 0:
+                raise HTTPException(403, "Cette invitation a atteint sa limite d'utilisation.")
             cur = await db.execute("SELECT id FROM channels WHERE type = 'public'")
             for ch in await cur.fetchall():
                 await db.execute(
@@ -553,6 +574,8 @@ async def me(user: dict = Depends(get_current_user)):
 
 @app.post("/api/profile/avatar")
 async def upload_avatar(file: UploadFile = File(...), user: dict = Depends(get_current_user)):
+    if not check_rate_limit(f"avatar:user:{user['id']}", 10, 60):
+        raise HTTPException(429, "Trop de changements de photo. Réessaie dans une minute.")
     chunks = bytearray()
     while True:
         chunk = await file.read(512 * 1024)
@@ -1047,17 +1070,21 @@ async def delete_message(message_id: int, user: dict = Depends(get_current_user)
 
 
 # --- Backup ---
-@app.get("/api/admin/backup")
-async def download_backup(background_tasks: BackgroundTasks, user: dict = Depends(require_admin)):
-    fd, tmp_path = tempfile.mkstemp(suffix=".db")
-    os.close(fd)
-    src = sqlite3.connect(DB_PATH)
-    dst = sqlite3.connect(tmp_path)
+def _run_sqlite_backup(src_path: str, dst_path: str):
+    src = sqlite3.connect(src_path)
+    dst = sqlite3.connect(dst_path)
     try:
         src.backup(dst)
     finally:
         dst.close()
         src.close()
+
+
+@app.get("/api/admin/backup")
+async def download_backup(background_tasks: BackgroundTasks, user: dict = Depends(require_admin)):
+    fd, tmp_path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    await asyncio.to_thread(_run_sqlite_backup, DB_PATH, tmp_path)
     background_tasks.add_task(os.remove, tmp_path)
     return FileResponse(tmp_path, media_type="application/octet-stream", filename=f"conversations-backup-{datetime.now().strftime('%Y%m%d_%H%M')}.db")
 
@@ -1445,7 +1472,7 @@ async def websocket_endpoint(ws: WebSocket):
 
                 payload = {
                     "type": "message",
-                    "message": {"id": msg_id, "channel_id": channel_id, "user_id": user["id"], "username": author, "avatar_url": await get_user_avatar_url(db, user["id"]), "is_webhook": False, "content": content, "created_at": created_at, "attachments": [], "reactions": {}},
+                    "message": {"id": msg_id, "channel_id": channel_id, "user_id": user["id"], "username": author, "avatar_url": await get_user_avatar_url(user["id"]), "is_webhook": False, "content": content, "created_at": created_at, "attachments": [], "reactions": {}},
                 }
                 if ctype == "public":
                     await manager.broadcast_all(payload)

@@ -2,6 +2,17 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.3.2] - 2026-12-02
+
+### Sécurité & Correctifs
+- **M2 (Webhooks sortants)** : les webhooks configurés sur *Tous les canaux publics* (`channel_id IS NULL`) ignorent désormais strictement les canaux privés et les messages directs.
+- **Connexion BDD explicite** : `get_user_avatar_url()` ouvre et ferme explicitement sa propre connexion SQLite sans dépendre d'attributs internes d'`aiosqlite`.
+- **Durcissement & Performance** : rate-limit sur `/api/auth/register` et `/api/profile/avatar`, plafond Pillow `MAX_IMAGE_PIXELS = 20_000_000`, décrémentation atomique des invitations (`uses < max_uses`), exécution non-bloquante de la sauvegarde SQLite (`asyncio.to_thread`) et purge des clés expirées dans `_RATE_BUCKETS`.
+
+### Interface & Administration
+- **Suppression des canaux déplacée en Administration** : retrait du bouton de suppression dans l'en-tête de discussion et ajout d'un onglet dédié **Canaux** dans la fenêtre **Administration** (avec protection de `#général`).
+- **Footer utilisateur** : affichage explicite du rôle (`Administrateur` / `Membre`) dans le pied de la barre latérale.
+
 ## [0.3.1] - 2026-12-02
 
 ### Ajouté
