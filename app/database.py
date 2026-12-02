@@ -65,7 +65,15 @@ async def init_db():
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 content TEXT NOT NULL,
                 webhook_name TEXT,
+                edited_at TEXT,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS channel_reads (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                last_read_msg_id INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (user_id, channel_id)
             );
 
             CREATE INDEX IF NOT EXISTS idx_messages_channel
@@ -164,6 +172,7 @@ async def init_db():
         await _add_column_if_missing(db, "users", "auto_away_minutes INTEGER NOT NULL DEFAULT 10")
         await _add_column_if_missing(db, "users", "vip_user_ids TEXT NOT NULL DEFAULT '[]'")
         await _add_column_if_missing(db, "messages", "webhook_name TEXT")
+        await _add_column_if_missing(db, "messages", "edited_at TEXT")
 
         await db.execute(
             "INSERT OR IGNORE INTO settings (key, value) VALUES ('jitsi_url', 'https://meet.jit.si')"

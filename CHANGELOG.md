@@ -2,6 +2,14 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.4.0] - 2026-12-02
+
+### Ajouté
+- **Pagination de l'historique (`before_id`)** : prise en charge du curseur `before_id` et de l'en-tête `X-Has-More` sur `GET /api/channels/{channel_id}/messages` avec bouton *Charger les messages plus anciens* en haut du fil de discussion.
+- **Persistance des messages non lus** : stockage serveur dans SQLite (`channel_reads`) conservant les compteurs de messages non lus entre les rechargements de page et entre appareils.
+- **Édition de messages** : modification de ses propres messages (`PATCH /api/messages/{message_id}`) avec mise à jour temps réel WebSocket et marqueur *(modifié)*.
+- **Mentions `@pseudo`** : mise en surbrillance visuelle des mentions `@username` dans le fil et notification prioritaire même en statut *Occupé*.
+
 ## [0.3.4] - 2026-12-02
 
 ### Corrigé

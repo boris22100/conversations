@@ -51,7 +51,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.3.4", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.4.0", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -116,6 +116,14 @@ class OutgoingWebhookCreate(BaseModel):
     target_url: str
     trigger_word: str = ""
     secret: str = ""
+
+
+class MessageEdit(BaseModel):
+    content: str
+
+
+class ReadReceiptPayload(BaseModel):
+    last_read_msg_id: int | None = None
 
 
 class RoleUpdate(BaseModel):
@@ -196,6 +204,10 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if user["role"] != "admin":
         raise HTTPException(403, "Réservé aux administrateurs.")
     return user
+
+
+def extract_mentions(content: str) -> set[str]:
+    return {m.lower() for m in re.findall(r"(?<![a-zA-Z0-9._-])@([a-zA-Z0-9._-]{3,24})", content)}
 
 
 def parse_vip_ids(raw: str | None) -> list[int]:
@@ -858,13 +870,23 @@ async def list_channels(user: dict = Depends(get_current_user)):
     try:
         cur = await db.execute(
             """
-            SELECT DISTINCT c.id, c.name, c.type
+            SELECT DISTINCT c.id, c.name, c.type,
+                   (
+                     SELECT COUNT(*)
+                     FROM messages m
+                     WHERE m.channel_id = c.id
+                       AND m.user_id != ?
+                       AND m.id > COALESCE(
+                         (SELECT cr.last_read_msg_id FROM channel_reads cr WHERE cr.user_id = ? AND cr.channel_id = c.id),
+                         0
+                       )
+                   ) AS unread_count
             FROM channels c
             LEFT JOIN channel_members cm ON c.id = cm.channel_id
             WHERE c.type = 'public' OR cm.user_id = ?
             ORDER BY c.type DESC, c.name ASC
             """,
-            (user["id"],),
+            (user["id"], user["id"], user["id"]),
         )
         channels = []
         for row in await cur.fetchall():
@@ -875,7 +897,9 @@ async def list_channels(user: dict = Depends(get_current_user)):
                     SELECT u.id, COALESCE(NULLIF(u.display_name, ''), u.username) as label
                     FROM channel_members cm
                     JOIN users u ON u.id = cm.user_id
-                    WHERE cm.channel_id = ? AND u.id != ?
+                    WHERE cm.channel_id = ?
+                    ORDER BY (u.id = ?) ASC
+                    LIMIT 1
                     """,
                     (item["id"], user["id"]),
                 )
@@ -885,6 +909,39 @@ async def list_channels(user: dict = Depends(get_current_user)):
                     item["name"] = f"{other['label']} (moi)" if other["id"] == user["id"] else other["label"]
             channels.append(item)
         return channels
+    finally:
+        await db.close()
+
+
+@app.post("/api/channels/{channel_id}/read")
+async def mark_channel_read(
+    channel_id: int,
+    payload: ReadReceiptPayload | None = None,
+    user: dict = Depends(get_current_user),
+):
+    db = await get_db()
+    try:
+        allowed, _, _, _ = await get_channel_access(db, user["id"], channel_id)
+        if not allowed:
+            raise HTTPException(403, "Accès refusé à ce canal.")
+
+        target_id = payload.last_read_msg_id if (payload and payload.last_read_msg_id) else None
+        if not target_id:
+            cur = await db.execute("SELECT COALESCE(MAX(id), 0) AS max_id FROM messages WHERE channel_id = ?", (channel_id,))
+            target_id = (await cur.fetchone())["max_id"]
+
+        if target_id > 0:
+            await db.execute(
+                """
+                INSERT INTO channel_reads (user_id, channel_id, last_read_msg_id)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id, channel_id) DO UPDATE SET
+                    last_read_msg_id = MAX(channel_reads.last_read_msg_id, excluded.last_read_msg_id)
+                """,
+                (user["id"], channel_id, target_id),
+            )
+            await db.commit()
+        return {"ok": True, "last_read_msg_id": target_id}
     finally:
         await db.close()
 
@@ -1018,32 +1075,120 @@ async def get_or_create_dm(target_user_id: int, user: dict = Depends(get_current
 
 # --- Messages & Modération ---
 @app.get("/api/channels/{channel_id}/messages")
-async def get_messages(channel_id: int, limit: int = 50, user: dict = Depends(get_current_user)):
+async def get_messages(
+    channel_id: int,
+    response: Response,
+    limit: int = 50,
+    before_id: int | None = None,
+    user: dict = Depends(get_current_user),
+):
+    clamped_limit = max(1, min(limit, 100))
     db = await get_db()
     try:
         allowed, _, _, _ = await get_channel_access(db, user["id"], channel_id)
         if not allowed:
             raise HTTPException(403, "Accès refusé à ce canal.")
 
-        cur = await db.execute(
-            """
-            SELECT m.id, m.channel_id, m.user_id,
-                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
-                   CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
-                   m.content, m.created_at
-            FROM messages m
-            JOIN users u ON u.id = m.user_id
-            WHERE m.channel_id = ?
-            ORDER BY m.id DESC
-            LIMIT ?
-            """,
-            (channel_id, max(1, min(limit, 100))),
-        )
-        rows = [dict(r) for r in await cur.fetchall()]
+        if before_id is not None and before_id > 0:
+            cur = await db.execute(
+                """
+                SELECT m.id, m.channel_id, m.user_id,
+                       COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
+                       CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
+                       m.content, m.edited_at, m.created_at
+                FROM messages m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.channel_id = ? AND m.id < ?
+                ORDER BY m.id DESC
+                LIMIT ?
+                """,
+                (channel_id, before_id, clamped_limit + 1),
+            )
+        else:
+            cur = await db.execute(
+                """
+                SELECT m.id, m.channel_id, m.user_id,
+                       COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
+                       CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
+                       m.content, m.edited_at, m.created_at
+                FROM messages m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.channel_id = ?
+                ORDER BY m.id DESC
+                LIMIT ?
+                """,
+                (channel_id, clamped_limit + 1),
+            )
+
+        raw_rows = [dict(r) for r in await cur.fetchall()]
+        has_more = len(raw_rows) > clamped_limit
+        rows = raw_rows[:clamped_limit]
         rows.reverse()
+
+        if before_id is None and rows:
+            latest_id = rows[-1]["id"]
+            await db.execute(
+                """
+                INSERT INTO channel_reads (user_id, channel_id, last_read_msg_id)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id, channel_id) DO UPDATE SET
+                    last_read_msg_id = MAX(channel_reads.last_read_msg_id, excluded.last_read_msg_id)
+                """,
+                (user["id"], channel_id, latest_id),
+            )
+            await db.commit()
+
+        response.headers["X-Has-More"] = "true" if has_more else "false"
         return await enrich_messages(db, rows)
     finally:
         await db.close()
+
+
+@app.patch("/api/messages/{message_id}")
+async def edit_message(message_id: int, payload: MessageEdit, user: dict = Depends(get_current_user)):
+    new_content = payload.content.strip()
+    if not new_content or len(new_content) > 4000:
+        raise HTTPException(400, "Contenu invalide (1 à 4000 caractères).")
+
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT channel_id, user_id, webhook_name FROM messages WHERE id = ?",
+            (message_id,),
+        )
+        msg = await cur.fetchone()
+        if not msg:
+            raise HTTPException(404, "Message introuvable.")
+        if msg["webhook_name"] is not None or msg["user_id"] != user["id"]:
+            raise HTTPException(403, "Tu ne peux modifier que tes propres messages.")
+
+        allowed, ctype, members, _ = await get_channel_access(db, user["id"], msg["channel_id"])
+        if not allowed:
+            raise HTTPException(403, "Accès refusé.")
+
+        await db.execute(
+            "UPDATE messages SET content = ?, edited_at = datetime('now') WHERE id = ?",
+            (new_content, message_id),
+        )
+        await db.commit()
+
+        cur_ed = await db.execute("SELECT edited_at FROM messages WHERE id = ?", (message_id,))
+        edited_at = (await cur_ed.fetchone())["edited_at"]
+    finally:
+        await db.close()
+
+    event = {
+        "type": "message_edited",
+        "channel_id": msg["channel_id"],
+        "message_id": message_id,
+        "content": new_content,
+        "edited_at": edited_at,
+    }
+    if ctype == "public":
+        await manager.broadcast_all(event)
+    else:
+        await manager.send_to_users(members, event)
+    return {"ok": True, "id": message_id, "content": new_content, "edited_at": edited_at}
 
 
 @app.delete("/api/messages/{message_id}")
@@ -1477,6 +1622,15 @@ async def websocket_endpoint(ws: WebSocket):
                         continue
                     cur = await db.execute("INSERT INTO messages (channel_id, user_id, content) VALUES (?, ?, ?)", (channel_id, user["id"], content))
                     msg_id = cur.lastrowid
+                    await db.execute(
+                        """
+                        INSERT INTO channel_reads (user_id, channel_id, last_read_msg_id)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(user_id, channel_id) DO UPDATE SET
+                            last_read_msg_id = MAX(channel_reads.last_read_msg_id, excluded.last_read_msg_id)
+                        """,
+                        (user["id"], channel_id, msg_id),
+                    )
                     await db.commit()
                     cur = await db.execute("SELECT created_at FROM messages WHERE id = ?", (msg_id,))
                     created_at = (await cur.fetchone())["created_at"]

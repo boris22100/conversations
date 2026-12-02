@@ -216,3 +216,58 @@ def test_self_dm_and_profile_avatar():
         assert r_del.status_code == 200
         assert r_del.json()["avatar_url"] == ""
 
+def test_pagination_unread_persistence_and_message_edit():
+    with TestClient(app) as admin_client, TestClient(app) as member_client:
+        admin_client.post("/api/auth/login", json={"username": "admin", "password": "password123"})
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+        r_reg = member_client.post(
+            "/api/auth/register",
+            json={"username": "readerbob", "password": "password123", "invite_code": inv},
+        )
+        assert r_reg.status_code == 200
+
+        ch_id = admin_client.post("/api/channels", json={"name": "hist-test", "type": "public", "member_ids": []}).json()["id"]
+
+        # Envoi de 4 messages par l'admin
+        sent_ids = []
+        with admin_client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+            for idx in range(1, 5):
+                ws.send_json({"type": "message", "channel_id": ch_id, "content": f"Message #{idx} @readerbob"})
+                ev = ws.receive_json()
+                while ev.get("type") != "message":
+                    ev = ws.receive_json()
+                sent_ids.append(ev["message"]["id"])
+
+        # Édition du 3e message par son auteur -> 200 + edited_at renseigné
+        target_msg_id = sent_ids[2]
+        r_edit = admin_client.patch(f"/api/messages/{target_msg_id}", json={"content": "Message #3 corrigé @readerbob"})
+        assert r_edit.status_code == 200
+        assert r_edit.json()["edited_at"] is not None
+
+        # Un autre membre ne peut pas éditer le message de l'admin -> 403
+        assert member_client.patch(f"/api/messages/{target_msg_id}", json={"content": "Piratage"}).status_code == 403
+
+        # Persistance non-lus côté membre : 4 messages non lus avant lecture
+        chans_before = member_client.get("/api/channels").json()
+        target_ch = next(c for c in chans_before if c["id"] == ch_id)
+        assert target_ch["unread_count"] == 4
+
+        # Pagination : récupération des 2 derniers messages (X-Has-More: true), puis des 2 précédents via before_id
+        page1 = member_client.get(f"/api/channels/{ch_id}/messages", params={"limit": 2})
+        assert page1.status_code == 200
+        assert page1.headers.get("X-Has-More") == "true"
+        p1_data = page1.json()
+        assert [m["id"] for m in p1_data] == sent_ids[2:]
+        assert p1_data[0]["content"] == "Message #3 corrigé @readerbob"
+        assert p1_data[0]["edited_at"] is not None
+
+        page2 = member_client.get(f"/api/channels/{ch_id}/messages", params={"limit": 2, "before_id": p1_data[0]["id"]})
+        assert page2.status_code == 200
+        assert page2.headers.get("X-Has-More") == "false"
+        assert [m["id"] for m in page2.json()] == sent_ids[:2]
+
+        # Après lecture de page1 (without before_id), unread_count passe à 0 et persiste
+        chans_after = member_client.get("/api/channels").json()
+        assert next(c for c in chans_after if c["id"] == ch_id)["unread_count"] == 0
+

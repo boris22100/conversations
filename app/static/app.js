@@ -28,6 +28,8 @@ const state = {
   isAutoAway: false,
   inactivityTimer: null,
   currentChannel: null,
+  hasMoreMessages: false,
+  loadingMore: false,
   unread: {},
   ws: null,
   typingTimer: null,
@@ -124,13 +126,27 @@ function resetInactivityTimer() {
   window.addEventListener(ev, resetInactivityTimer, { passive: true })
 );
 
+function isMentionedIn(text) {
+  if (!state.me?.username || !text) return false;
+  const escapedUser = state.me.username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-zA-Z0-9._-])@${escapedUser}(?![a-zA-Z0-9._-])`, "i").test(text);
+}
+
 function formatMessageText(text) {
   const escaped = escapeHtml(text);
-  return escaped.replace(/(https?:\/\/[^\s]+)/g, (url) => {
+  const withLinks = escaped.replace(/(https?:\/\/[^\s]+)/g, (url) => {
     if (url.includes("/conv-")) {
       return `<a href="${url}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 ml-1 px-3 py-0.5 btn-accent rounded-full text-xs font-medium">Rejoindre la visio ↗</a>`;
     }
     return `<a href="${url}" target="_blank" rel="noopener" class="text-accent underline hover:opacity-80">${url}</a>`;
+  });
+  const myUsername = (state.me?.username || "").toLowerCase();
+  return withLinks.replace(/(^|[\s(>])@([a-zA-Z0-9._-]{3,24})/g, (match, prefix, handle) => {
+    const isMe = handle.toLowerCase() === myUsername;
+    const cls = isMe
+      ? "bg-emerald-500/20 border border-emerald-500/40 font-semibold px-1.5 py-0.5 rounded-md"
+      : "text-accent font-medium";
+    return `${prefix}<span class="${cls}">@${handle}</span>`;
   });
 }
 
@@ -265,6 +281,13 @@ async function refreshData() {
   users.forEach((u) => (state.statuses[String(u.id)] = u.effective_status || "offline"));
   const meUser = users.find((u) => u.id === state.me.id);
   if (meUser) state.me.avatar_url = meUser.avatar_url || "";
+  channels.forEach((c) => {
+    if (state.currentChannel?.id === c.id) {
+      state.unread[c.id] = 0;
+    } else {
+      state.unread[c.id] = c.unread_count || 0;
+    }
+  });
   renderSidebar();
   renderMeFooter();
   if (state.currentChannel && !channels.find((c) => c.id === state.currentChannel.id)) {
@@ -333,6 +356,59 @@ function renderSidebar() {
     });
 }
 
+async function fetchChannelMessages(channelId, beforeId = null) {
+  const qs = beforeId ? `?limit=50&before_id=${beforeId}` : "?limit=50";
+  const res = await fetch(`/api/channels/${channelId}/messages${qs}`);
+  const data = await res.json().catch(() => []);
+  if (!res.ok) throw new Error(data.detail || "Erreur de chargement");
+  return {
+    messages: data,
+    hasMore: res.headers.get("X-Has-More") === "true",
+  };
+}
+
+function renderLoadMoreHeader(box) {
+  let wrap = $("load-more-wrap");
+  if (!state.hasMoreMessages) {
+    if (wrap) wrap.remove();
+    return;
+  }
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.id = "load-more-wrap";
+    wrap.className = "flex justify-center pb-2";
+    wrap.innerHTML = `<button type="button" id="btn-load-more" class="px-3.5 py-1.5 bg-elevated hover:opacity-85 border border-theme rounded-full text-xs font-medium transition">Charger les messages plus anciens</button>`;
+    wrap.querySelector("button").onclick = loadOlderMessages;
+    box.prepend(wrap);
+  }
+}
+
+async function loadOlderMessages() {
+  if (!state.currentChannel || !state.hasMoreMessages || state.loadingMore) return;
+  const box = $("messages-box");
+  const firstMsgEl = box.querySelector("[data-msg-id]");
+  const oldestId = firstMsgEl ? Number(firstMsgEl.dataset.msgId) : null;
+  if (!oldestId) return;
+
+  state.loadingMore = true;
+  const btn = $("btn-load-more");
+  if (btn) btn.textContent = "Chargement...";
+  const prevHeight = box.scrollHeight;
+  try {
+    const { messages, hasMore } = await fetchChannelMessages(state.currentChannel.id, oldestId);
+    state.hasMoreMessages = hasMore;
+    renderLoadMoreHeader(box);
+    const anchor = $("load-more-wrap")?.nextSibling || box.firstChild;
+    messages.forEach((m) => {
+      box.insertBefore(buildMessageElement(m), anchor);
+    });
+    box.scrollTop = box.scrollHeight - prevHeight;
+  } finally {
+    state.loadingMore = false;
+    if ($("btn-load-more")) $("btn-load-more").textContent = "Charger les messages plus anciens";
+  }
+}
+
 async function selectChannel(channel) {
   state.currentChannel = channel;
   state.unread[channel.id] = 0;
@@ -340,13 +416,13 @@ async function selectChannel(channel) {
   $("current-channel-name").textContent = channel.name;
   $("typing-indicator").textContent = "";
 
-  const canDel = state.me.role === "admin" && channel.type !== "dm" && !(channel.name === "général" && channel.type === "public");
-
   renderSidebar();
 
-  const messages = await api(`/api/channels/${channel.id}/messages`);
+  const { messages, hasMore } = await fetchChannelMessages(channel.id);
+  state.hasMoreMessages = hasMore;
   const box = $("messages-box");
   box.innerHTML = "";
+  renderLoadMoreHeader(box);
   messages.forEach(appendMessage);
   box.scrollTop = box.scrollHeight;
   $("message-input").focus();
@@ -383,17 +459,41 @@ function renderReactionsHtml(msgId, reactions = {}) {
 window.toggleReaction = async (msgId, emoji) => { await api(`/api/messages/${msgId}/reactions`, { method: "POST", body: JSON.stringify({ emoji }) }); };
 window.deleteMessage = async (msgId) => { if (!confirm("Supprimer ce message ?")) return; await api(`/api/messages/${msgId}`, { method: "DELETE" }); };
 
-function appendMessage(msg) {
-  const box = $("messages-box");
+window.editMessage = async (msgId) => {
+  const el = $(`msg-${msgId}`);
+  if (!el) return;
+  const current = el.dataset.rawContent || "";
+  const updated = prompt("Modifier le message :", current);
+  if (updated === null) return;
+  const trimmed = updated.trim();
+  if (!trimmed || trimmed === current) return;
+  try {
+    await api(`/api/messages/${msgId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ content: trimmed }),
+    });
+  } catch (err) {
+    alert(err.message);
+  }
+};
+
+function buildMessageElement(msg) {
   const time = new Date(msg.created_at + "Z").toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const canEdit = !msg.is_webhook && msg.user_id === state.me.id;
   const canDelete = msg.user_id === state.me.id || state.me.role === "admin";
+  const mentioned = isMentionedIn(msg.content);
   const div = document.createElement("div");
   div.id = `msg-${msg.id}`;
-  div.className = "group relative flex items-start gap-3 item-hover px-3 py-2 rounded-2xl transition";
+  div.dataset.msgId = String(msg.id);
+  div.dataset.rawContent = msg.content || "";
+  div.className = `group relative flex items-start gap-3 px-3 py-2 rounded-2xl transition ${
+    mentioned ? "bg-emerald-500/10 border border-emerald-500/30" : "item-hover"
+  }`;
   div.innerHTML = `
     <div class="hidden group-hover:flex absolute right-3 -top-3 bg-surface border border-theme rounded-full px-1.5 py-0.5 gap-0.5 shadow-lg">
       ${QUICK_REACTIONS.map((e) => `<button aria-label="Réagir avec ${e}" title="Réagir avec ${e}" onclick="toggleReaction(${msg.id}, '${e}')" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
-      ${canDelete ? `<button onclick="deleteMessage(${msg.id})" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
+      ${canEdit ? `<button aria-label="Modifier le message" onclick="editMessage(${msg.id})" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Modifier">✏️</button>` : ""}
+      ${canDelete ? `<button aria-label="Supprimer le message" onclick="deleteMessage(${msg.id})" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
     </div>
     ${!msg.is_webhook && msg.avatar_url
       ? `<img src="${escapeHtml(msg.avatar_url)}" alt="" class="w-9 h-9 rounded-xl object-cover shrink-0 mt-0.5 border border-theme" />`
@@ -403,12 +503,18 @@ function appendMessage(msg) {
         <span class="font-semibold text-sm ${msg.is_webhook ? "text-amber-400" : "text-accent"}">${escapeHtml(msg.username)}</span>
         ${msg.is_webhook ? `<span class="text-[10px] px-1.5 py-0.2 bg-amber-500/20 text-amber-400 border border-amber-500/40 rounded-full font-semibold">BOT</span>` : ""}
         <span class="text-[11px] text-muted">${time}</span>
+        <span class="msg-edited text-[10px] text-muted italic ${msg.edited_at ? "" : "hidden"}">(modifié)</span>
       </div>
-      ${msg.content ? `<p class="text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</p>` : ""}
+      ${msg.content ? `<p class="msg-content text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</p>` : ""}
       ${renderAttachments(msg.attachments)}
       <div class="reactions-bar flex flex-wrap gap-1.5 mt-1.5">${renderReactionsHtml(msg.id, msg.reactions)}</div>
     </div>`;
-  box.appendChild(div);
+  return div;
+}
+
+function appendMessage(msg) {
+  const box = $("messages-box");
+  box.appendChild(buildMessageElement(msg));
   box.scrollTop = box.scrollHeight;
 }
 
@@ -435,9 +541,28 @@ function connectWS() {
       maybeNotify(m);
       if (state.currentChannel?.id === m.channel_id) {
         appendMessage(m);
+        if (m.user_id !== state.me.id) {
+          api(`/api/channels/${m.channel_id}/read`, {
+            method: "POST",
+            body: JSON.stringify({ last_read_msg_id: m.id }),
+          }).catch(() => {});
+        }
       } else {
         state.unread[m.channel_id] = (state.unread[m.channel_id] || 0) + 1;
         renderSidebar();
+      }
+    } else if (data.type === "message_edited") {
+      const el = $(`msg-${data.message_id}`);
+      if (el) {
+        el.dataset.rawContent = data.content || "";
+        const contentEl = el.querySelector(".msg-content");
+        if (contentEl) contentEl.innerHTML = formatMessageText(data.content || "");
+        const editedEl = el.querySelector(".msg-edited");
+        if (editedEl) editedEl.classList.remove("hidden");
+        const mentioned = isMentionedIn(data.content || "");
+        el.className = `group relative flex items-start gap-3 px-3 py-2 rounded-2xl transition ${
+          mentioned ? "bg-emerald-500/10 border border-emerald-500/30" : "item-hover"
+        }`;
       }
     } else if (data.type === "message_deleted") {
       const el = $(`msg-${data.message_id}`);
