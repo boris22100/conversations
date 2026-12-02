@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.5.2] - 2026-12-02
+
+### Accessibilité (WCAG 2.1 AA) & CI
+- **Contrastes vérifiés (≥ 4.5:1)** : palette d'avatars recalibrée (≥ 5.0:1 sur blanc), accent et teintes d'alerte (`amber`, `rose`, `emerald`) renforcés en thème Clair.
+- **Navigation clavier complète** : accès clavier aux actions de message (`focus-within`), piégeage et restauration du focus sur les modales, lien d'évitement (*skip link*), `aria-current="page"`, contour `:focus-visible` et support de `prefers-reduced-motion`.
+- **Audit CI réel** : compilation de `styles.css` avant Playwright E2E, vérification `HTTP 200` du CSS et audit `axe-core` (0 violation `critical`, `serious` ou `moderate`) sur les 3 thèmes et les 3 modales.
+
 ## [0.5.1] - 2026-12-02
 
 ### Sécurité & Documentation

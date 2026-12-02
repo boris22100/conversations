@@ -36,14 +36,19 @@
   --bg-surface: #ffffff;
   --bg-elevated: #eef2f6;
   --bg-input: #f8fafc;
-  --border: #dde4ec;
+  --border: #cbd5e1;
   --text-main: #111827;
   --text-muted: #475569;
-  --accent: #15803d;
-  --accent-hover: #166534;
-  --accent-soft: rgba(22, 163, 74, 0.12);
-  --accent-text: #15803d;
+  --accent: #166534;
+  --accent-hover: #14532d;
+  --accent-soft: rgba(22, 163, 74, 0.14);
+  --accent-text: #14532d;
 }
+
+/* Contraste WCAG AA (>= 4.5:1) des teintes d'alerte/statut en thème Clair */
+[data-theme="light"] .text-amber-400 { color: #92400e; }
+[data-theme="light"] .text-rose-400 { color: #be123c; }
+[data-theme="light"] .text-emerald-400 { color: #047857; }
 
 body { background: var(--bg-app); color: var(--text-main); }
 .bg-app { background: var(--bg-app); }
@@ -56,8 +61,23 @@ body { background: var(--bg-app); color: var(--text-main); }
 .text-accent { color: var(--accent-text); }
 .btn-accent { background: var(--accent); color: #ffffff; }
 .btn-accent:hover { background: var(--accent-hover); }
-.item-active { background: var(--accent-soft); color: var(--accent-text); border-color: rgba(34, 181, 115, 0.25); }
+.item-active { background: var(--accent-soft); color: var(--accent-text); border-color: rgba(22, 101, 52, 0.35); }
 .item-hover:hover { background: var(--bg-elevated); }
+
+/* Indicateur de focus clavier net sur tous les contrôles interactifs */
+:is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }

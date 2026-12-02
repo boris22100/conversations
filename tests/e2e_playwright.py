@@ -29,11 +29,11 @@ def wait_server(url: str, timeout: float = 30.0):
 def assert_no_a11y_violations(axe: Axe, page, screen_name: str):
     results = axe.run(page)
     violations = results.response.get("violations", [])
-    serious = [v for v in violations if v.get("impact") in ("critical", "serious")]
-    if serious:
+    blocking = [v for v in violations if v.get("impact") in ("critical", "serious", "moderate")]
+    if blocking:
         details = "\n".join(
             f"- [{v['impact']}] {v['id']}: {v['description']} ({len(v['nodes'])} éléments)"
-            for v in serious
+            for v in blocking
         )
         raise AssertionError(f"Violations d'accessibilité détectées sur {screen_name} :\n{details}")
 
@@ -53,8 +53,12 @@ def main():
         axe = Axe()
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            page = browser.new_page()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+
+            css_status = None
+            page.on("response", lambda r: globals().update(css_status=r.status) if r.url.endswith("/static/styles.css") else None)
             page.goto(BASE_URL, wait_until="networkidle")
+            assert css_status == 200, f"/static/styles.css doit être compilé avant E2E (reçu HTTP {css_status})"
 
             # 1. Audit accessibilité de l'écran de connexion / setup
             assert_no_a11y_violations(axe, page, "Écran Auth / Setup")
@@ -66,6 +70,7 @@ def main():
 
             page.wait_for_selector("#app-view:not(.hidden)")
             assert page.inner_text("#current-channel-name").strip() == "général"
+            assert page.locator("#channels-list button[aria-current='page']").count() == 1
 
             # 3. Envoi d'un message Markdown (**gras** + `code`)
             page.fill("#message-input", "Message **important** avec `systemctl status`")
@@ -73,10 +78,11 @@ def main():
             page.wait_for_selector("strong:has-text('important')")
             page.wait_for_selector("code:has-text('systemctl status')")
 
-            # 4. Citation (réponse au message) + autocomplétion @mention
+            # 4. Citation accessible au clavier (focus sans survol) + autocomplétion @mention
             first_msg = page.locator("[data-msg-id]").first
-            first_msg.hover()
-            first_msg.locator("button[title='Répondre']").click()
+            reply_btn = first_msg.locator("button[title='Répondre']")
+            reply_btn.focus()
+            page.keyboard.press("Enter")
             page.wait_for_selector("#reply-banner:not(.hidden)")
 
             page.fill("#message-input", "Salut @bo")
@@ -87,25 +93,50 @@ def main():
             page.wait_for_selector("text=validé !")
 
             # 5. Épinglage du premier message
-            first_msg.hover()
-            first_msg.locator("button.msg-pin-btn").click()
+            first_msg.locator("button.msg-pin-btn").focus()
+            page.keyboard.press("Enter")
             page.wait_for_selector("#pinned-bar:not(.hidden)")
 
-            # 6. Audit accessibilité de l'interface principale (thème BoWiz)
+            # 6. Audits accessibilité sur les 3 thèmes (avec délai post-transition)
             assert_no_a11y_violations(axe, page, "Interface principale (BoWiz)")
 
-            # 7. Audit accessibilité du thème Clair
-            page.click("#btn-theme")
-            page.click("#btn-theme")
+            page.click("#btn-theme")  # Sombre
+            page.wait_for_timeout(250)
+            assert_no_a11y_violations(axe, page, "Interface principale (Sombre)")
+
+            page.click("#btn-theme")  # Clair
+            page.wait_for_timeout(250)
             assert_no_a11y_violations(axe, page, "Interface principale (Clair)")
 
-            # 8. Audit accessibilité de la modale Profil (avec section 2FA)
+            # 7. Modale Admin en thème Clair (vérifie contrastes badges/boutons) + focus trap
+            page.click("#btn-admin")
+            page.wait_for_selector("#modal-admin:not(.hidden)")
+            page.wait_for_timeout(150)
+            assert_no_a11y_violations(axe, page, "Modale Administration (Clair)")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#modal-admin.hidden")
+
+            # 8. Modale Profil + Setup 2FA (retour BoWiz) + restauration focus
+            page.click("#btn-theme")  # BoWiz
+            page.wait_for_timeout(250)
             page.click("#btn-profile")
             page.wait_for_selector("#modal-profile:not(.hidden)")
-            assert_no_a11y_violations(axe, page, "Modale Profil")
+            page.click("#btn-2fa-setup")
+            page.wait_for_selector("#prof-2fa-setup-area:not(.hidden)")
+            page.wait_for_timeout(150)
+            assert_no_a11y_violations(axe, page, "Modale Profil + Setup 2FA (BoWiz)")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#modal-profile.hidden")
+            assert page.evaluate("document.activeElement?.id") == "btn-profile"
+
+            # 9. Modale Nouveau canal
+            page.click("#btn-new-channel")
+            page.wait_for_selector("#modal-channel:not(.hidden)")
+            page.wait_for_timeout(150)
+            assert_no_a11y_violations(axe, page, "Modale Nouveau canal (BoWiz)")
 
             browser.close()
-        print("E2E Playwright & Audit Accessibilité (axe-core) : OK")
+        print("E2E Playwright & Audit Accessibilité complet (3 thèmes + 3 modales + clavier) : OK")
     finally:
         proc.terminate()
         proc.wait(timeout=5)

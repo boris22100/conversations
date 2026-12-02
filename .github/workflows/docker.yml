@@ -79,6 +79,13 @@ jobs:
           pip install -r requirements.txt playwright axe-playwright-python
           playwright install --with-deps chromium
 
+      - name: Build Tailwind CSS for E2E
+        run: |
+          curl -sLo /tmp/tailwindcss https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/tailwindcss-linux-x64
+          chmod +x /tmp/tailwindcss
+          /tmp/tailwindcss -i ./app/static/input.css -o ./app/static/styles.css --minify
+          test -s ./app/static/styles.css
+
       - name: Run Playwright E2E
         run: python tests/e2e_playwright.py
 

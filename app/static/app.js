@@ -151,7 +151,7 @@ window.copyCodeBlock = async (btn) => {
 };
 
 function formatMessageText(text) {
-  const codeBlocks = [];
+  const codeBlocks = ["#0f766e", "#047857", "#15803d", "#0369a1", "#1d4ed8", "#4338ca", "#6d28d9", "#7e22ce", "#be123c", "#b45309"];
   const inlineCodes = [];
 
   // 1. Extraction des blocs ```code```
@@ -615,7 +615,7 @@ function buildMessageElement(msg) {
     mentioned ? "bg-emerald-500/10 border border-emerald-500/30" : "item-hover"
   }`;
   div.innerHTML = `
-    <div class="hidden group-hover:flex absolute right-3 -top-3 bg-surface border border-theme rounded-full px-1.5 py-0.5 gap-0.5 shadow-lg">
+    <div class="flex opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity absolute right-3 -top-3 bg-surface border border-theme rounded-full px-1.5 py-0.5 gap-0.5 shadow-lg">
       ${QUICK_REACTIONS.map((e) => `<button aria-label="Réagir avec ${e}" title="Réagir avec ${e}" onclick="toggleReaction(${msg.id}, '${e}')" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
       <button aria-label="Répondre au message" onclick="replyToMessage(${msg.id}, ${JSON.stringify(msg.username).replace(/"/g, "&quot;")}, ${JSON.stringify(msg.content || "").replace(/"/g, "&quot;")})" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Répondre">↩️</button>
       <button aria-label="${msg.pinned ? "Désépingler le message" : "Épingler le message"}" onclick="togglePin(${msg.id})" class="msg-pin-btn item-hover rounded-full px-1.5 py-0.5 text-xs ${msg.pinned ? "text-amber-400" : ""}" title="${msg.pinned ? "Désépingler" : "Épingler"}">📌</button>
@@ -1369,3 +1369,61 @@ $("message-input").addEventListener("keydown", (e) => {
     hideMentionPicker();
   }
 });
+
+// --- Accessibilité clavier : Focus Trap modales + aria-current ---
+(function initA11yHelpers() {
+  const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const modalOpeners = new WeakMap();
+  let activeModal = null;
+
+  function visibleFocusables(root) {
+    return Array.from(root.querySelectorAll(FOCUSABLE)).filter(
+      (el) => !el.closest(".hidden") && el.offsetParent !== null
+    );
+  }
+
+  document.querySelectorAll('[role="dialog"][aria-modal="true"]').forEach((modal) => {
+    const obs = new MutationObserver(() => {
+      const isOpen = !modal.classList.contains("hidden");
+      if (isOpen && activeModal !== modal) {
+        modalOpeners.set(modal, document.activeElement);
+        activeModal = modal;
+        requestAnimationFrame(() => {
+          const items = visibleFocusables(modal);
+          if (items.length) items[0].focus();
+        });
+      } else if (!isOpen && activeModal === modal) {
+        activeModal = null;
+        const opener = modalOpeners.get(modal);
+        if (opener && typeof opener.focus === "function") opener.focus();
+      }
+    });
+    obs.observe(modal, { attributes: true, attributeFilter: ["class"] });
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || !activeModal || activeModal.classList.contains("hidden")) return;
+    const items = visibleFocusables(activeModal);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+
+  const syncAriaCurrent = () => {
+    document.querySelectorAll("#channels-list button, #users-list button").forEach((btn) => {
+      if (btn.classList.contains("item-active")) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    });
+  };
+  ["channels-list", "users-list"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) new MutationObserver(syncAriaCurrent).observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  });
+})();
