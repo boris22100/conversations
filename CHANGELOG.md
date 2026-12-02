@@ -2,6 +2,11 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.5.3] - 2026-12-03
+
+### Amélioré
+- **Webhooks entrants multi-formats (`/api/webhooks/in/{token}`)** : prise en charge native des alertes **Maintenant** (`alert` avec pastille de sévérité, entité, statut et message), Discord (`content`), outils génériques (`title`/`message`), Alertmanager/Grafana (`alerts`) et repli JSON formaté, en complément du format natif `text` (plafond 64 Ko).
+
 ## [0.5.2] - 2026-12-02
 
 ### Accessibilité (WCAG 2.1 AA) & CI

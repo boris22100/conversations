@@ -420,3 +420,39 @@ def test_reply_quote_and_paginated_search():
         rep_after = next(m for m in msgs_after if m["id"] == reply_id)
         assert rep_after["reply_to"]["deleted"] is True
 
+def test_incoming_webhook_multi_format_maintenant_and_generic():
+    with TestClient(app) as client:
+        assert client.post("/api/auth/login", json={"username": "admin", "password": "password123"}).status_code == 200
+        ch_id = client.post("/api/channels", json={"name": "alerts-in", "type": "public", "member_ids": []}).json()["id"]
+        hook = client.post("/api/admin/webhooks/incoming", json={"channel_id": ch_id, "name": "Maintenant"}).json()
+        token = hook["token"]
+
+        # 1. Payload Maintenant (tel qu'envoyé par le bouton Test Your Channel)
+        r1 = client.post(
+            f"/api/webhooks/in/{token}",
+            json={
+                "event": "test",
+                "alert": {
+                    "entity_name": "srv1-docker",
+                    "severity": "info",
+                    "status": "active",
+                    "message": "maintenant test notification",
+                },
+            },
+        )
+        assert r1.status_code == 200
+
+        # 2. Payload Discord (content) + générique (title/message) + repli JSON
+        assert client.post(f"/api/webhooks/in/{token}", json={"content": "Alerte Discord OK"}).status_code == 200
+        assert client.post(f"/api/webhooks/in/{token}", json={"title": "Backup", "message": "Terminé"}).status_code == 200
+        assert client.post(f"/api/webhooks/in/{token}", json={"custom_key": 42}).status_code == 200
+
+        # 3. Payload vide rejeté en 400
+        assert client.post(f"/api/webhooks/in/{token}", json={}).status_code == 400
+
+        msgs = [m["content"] for m in client.get(f"/api/channels/{ch_id}/messages").json()]
+        assert any("[INFO]" in m and "`srv1-docker`" in m and "maintenant test notification" in m for m in msgs)
+        assert any("Alerte Discord OK" in m for m in msgs)
+        assert any("**Backup**" in m and "Terminé" in m for m in msgs)
+        assert any("```json" in m and '"custom_key": 42' in m for m in msgs)
+

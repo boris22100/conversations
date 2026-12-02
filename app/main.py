@@ -60,7 +60,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.5.2", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.5.3", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -1717,11 +1717,115 @@ async def delete_incoming_webhook(webhook_id: int, user: dict = Depends(require_
         await db.close()
 
 
+def _extract_webhook_payload(data: object) -> tuple[str, str | None, bool]:
+    """Retourne (content, custom_username, strict_length) depuis divers formats de webhooks."""
+    if isinstance(data, dict):
+        custom_user = str(data.get("username") or "").strip() or None
+
+        # 1. Format natif Conversations / Slack / Mattermost
+        if "text" in data and isinstance(data["text"], str):
+            return data["text"].strip(), custom_user, True
+
+        # 2. Format Maintenant (objet alert)
+        if isinstance(data.get("alert"), dict):
+            alert = data["alert"]
+            sev_raw = str(alert.get("severity") or data.get("event") or "info").strip().lower()
+            status = str(alert.get("status") or "").strip()
+            icon = (
+                "✅"
+                if status.lower() in ("resolved", "ok", "recovered")
+                else {
+                    "critical": "🚨",
+                    "error": "🚨",
+                    "high": "🚨",
+                    "warning": "⚠️",
+                    "warn": "⚠️",
+                    "medium": "⚠️",
+                    "info": "ℹ️",
+                }.get(sev_raw, "🔔")
+            )
+            entity = str(alert.get("entity_name") or alert.get("source") or "").strip()
+            msg = str(alert.get("message") or alert.get("title") or alert.get("alert_type") or "").strip()
+            parts = [f"{icon} **[{sev_raw.upper()}]**"]
+            if entity:
+                parts.append(f"`{entity}`")
+            if status:
+                parts.append(f"({status})")
+            header = " ".join(parts)
+            content = f"{header} — {msg}" if msg else header
+            return content[:4000], custom_user, False
+
+        # 3. Format Discord
+        if "content" in data and isinstance(data["content"], str):
+            return data["content"].strip()[:4000], custom_user, False
+
+        # 4. Format générique (Gotify, Uptime Kuma, n8n...)
+        title = str(data.get("title") or "").strip()
+        body = str(data.get("message") or data.get("msg") or data.get("description") or "").strip()
+        if title or body:
+            if title and body:
+                content = f"**{title}**\n{body}"
+            elif title:
+                content = f"**{title}**"
+            else:
+                content = body
+            return content[:4000], custom_user, False
+
+        # 5. Format Alertmanager / Grafana (liste alerts)
+        if isinstance(data.get("alerts"), list) and data["alerts"]:
+            lines = []
+            for a in data["alerts"][:5]:
+                if not isinstance(a, dict):
+                    continue
+                st = str(a.get("status") or data.get("status") or "firing").strip()
+                ic = "✅" if st.lower() == "resolved" else "🚨"
+                lbl = a.get("labels") if isinstance(a.get("labels"), dict) else {}
+                ann = a.get("annotations") if isinstance(a.get("annotations"), dict) else {}
+                name = str(lbl.get("alertname") or "Alerte").strip()
+                desc = str(ann.get("summary") or ann.get("description") or "").strip()
+                lines.append(f"{ic} **{name}** ({st})" + (f" — {desc}" if desc else ""))
+            if lines:
+                return "\n".join(lines)[:4000], custom_user, False
+
+        # 6. Repli JSON générique
+        if data:
+            dumped = json.dumps(data, ensure_ascii=False, indent=2)
+            if len(dumped) > 3950:
+                dumped = dumped[:3950] + "\n..."
+            return f"```json\n{dumped}\n```", custom_user, False
+        return "", custom_user, False
+
+    if isinstance(data, str):
+        return data.strip()[:4000], None, False
+
+    if data:
+        dumped = json.dumps(data, ensure_ascii=False, indent=2)
+        if len(dumped) > 3950:
+            dumped = dumped[:3950] + "\n..."
+        return f"```json\n{dumped}\n```", None, False
+    return "", None, False
+
+
 @app.post("/api/webhooks/in/{token}")
-async def trigger_incoming_webhook(token: str, payload: IncomingWebhookTrigger):
-    content = payload.text.strip()
-    if not content or len(content) > 4000:
-        raise HTTPException(400, "Champ 'text' vide ou trop long.")
+async def trigger_incoming_webhook(token: str, request: Request):
+    raw_body = await request.body()
+    if len(raw_body) > 65536:
+        raise HTTPException(413, "Payload webhook trop volumineux (max 64 Ko).")
+    if not raw_body.strip():
+        raise HTTPException(400, "Payload webhook vide.")
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    try:
+        parsed = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        if "text/plain" in content_type:
+            parsed = raw_body.decode("utf-8", errors="replace")
+        else:
+            raise HTTPException(400, "Payload JSON invalide.")
+
+    content, custom_user, strict_len = _extract_webhook_payload(parsed)
+    if not content or (strict_len and len(content) > 4000):
+        raise HTTPException(400, "Contenu webhook vide ou trop long.")
 
     db = await get_db()
     try:
@@ -1733,7 +1837,7 @@ async def trigger_incoming_webhook(token: str, payload: IncomingWebhookTrigger):
         if not hook:
             raise HTTPException(404, "Webhook introuvable.")
 
-        bot_name = (payload.username or hook["name"]).strip()[:40]
+        bot_name = (custom_user or hook["name"]).strip()[:40]
         cur = await db.execute("INSERT INTO messages (channel_id, user_id, content, webhook_name) VALUES (?, ?, ?, ?)", (hook["channel_id"], hook["created_by"], content, bot_name))
         msg_id = cur.lastrowid
         await db.commit()
