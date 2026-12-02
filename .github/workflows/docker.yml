@@ -110,6 +110,14 @@ jobs:
           echo "- **linux/amd64** : \`${SIZE_MB} Mo\` (budget cible : < 200 Mo)" >> "$GITHUB_STEP_SUMMARY"
           echo "Image size: ${SIZE_MB} MB"
 
+      - name: Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: conversations:sizecheck
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
