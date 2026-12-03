@@ -18,6 +18,7 @@ import re
 import secrets
 import sqlite3
 import tempfile
+import zipfile
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -49,7 +50,21 @@ from .totp import (
 from .ws import manager
 
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "25")) * 1024 * 1024
+RETENTION_DAYS = max(0, int(os.getenv("RETENTION_DAYS", "0")))
 VALID_STATUSES = ("online", "away", "busy", "offline")
+
+
+async def _periodic_maintenance_loop():
+    try:
+        await asyncio.sleep(30)
+        while True:
+            try:
+                await run_retention_and_maintenance(vacuum=False)
+            except Exception:
+                pass
+            await asyncio.sleep(86400)
+    except asyncio.CancelledError:
+        pass
 
 
 @asynccontextmanager
@@ -57,10 +72,18 @@ async def lifespan(_: FastAPI):
     await init_db()
     ensure_vapid_keys()
     ensure_pwa_icons()
-    yield
+    maint_task = asyncio.create_task(_periodic_maintenance_loop())
+    try:
+        yield
+    finally:
+        maint_task.cancel()
+        try:
+            await maint_task
+        except asyncio.CancelledError:
+            pass
 
 
-app = FastAPI(title="Conversations", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.6.1", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -79,6 +102,11 @@ class TotpVerifyPayload(BaseModel):
 
 class TotpDisablePayload(BaseModel):
     password: str
+
+
+class SelfDeletePayload(BaseModel):
+    password: str
+    totp_code: str = ""
 
 
 class ProfileUpdate(BaseModel):
@@ -1026,32 +1054,281 @@ async def admin_reset_user_2fa(target_id: int, user: dict = Depends(require_admi
 
 
 
-@app.delete("/api/admin/users/{target_id}")
-async def delete_user(target_id: int, user: dict = Depends(require_admin)):
-    if target_id == user["id"]:
-        raise HTTPException(400, "Tu ne peux pas supprimer ton propre compte.")
+async def _delete_user_account_db(db, target_id: int) -> tuple[str, list[str]]:
+    cur = await db.execute("SELECT avatar FROM users WHERE id = ?", (target_id,))
+    target_row = await cur.fetchone()
+    if not target_row:
+        raise HTTPException(404, "Utilisateur introuvable.")
+    old_avatar = target_row["avatar"] or ""
+
+    att_cur = await db.execute(
+        """
+        SELECT DISTINCT a.stored_name
+        FROM attachments a
+        JOIN messages m ON m.id = a.message_id
+        WHERE m.user_id = ?
+           OR m.channel_id IN (
+               SELECT id FROM channels
+               WHERE type = 'dm'
+                 AND id NOT IN (SELECT DISTINCT channel_id FROM channel_members WHERE user_id != ?)
+           )
+        """,
+        (target_id, target_id),
+    )
+    stored_files = [r["stored_name"] for r in await att_cur.fetchall() if r["stored_name"]]
+
+    await db.execute("UPDATE channels SET created_by = NULL WHERE created_by = ?", (target_id,))
+    await db.execute("DELETE FROM users WHERE id = ?", (target_id,))
+    await db.execute(
+        "DELETE FROM channels WHERE type = 'dm' AND id NOT IN (SELECT DISTINCT channel_id FROM channel_members)"
+    )
+    await db.commit()
+    return old_avatar, stored_files
+
+
+async def _cleanup_deleted_user_files(old_avatar: str, stored_files: list[str]) -> None:
+    if old_avatar:
+        old_path = os.path.join(AVATAR_DIR, os.path.basename(old_avatar))
+        if os.path.isfile(old_path):
+            await asyncio.to_thread(os.remove, old_path)
+    for fname in stored_files:
+        fpath = os.path.join(UPLOAD_DIR, os.path.basename(fname))
+        if os.path.isfile(fpath):
+            try:
+                await asyncio.to_thread(os.remove, fpath)
+            except OSError:
+                pass
+
+
+def _build_gdpr_zip(
+    zip_path: str,
+    profile_data: dict,
+    channels_data: list[dict],
+    messages_data: list[dict],
+    dm_messages_data: list[dict],
+    reactions_data: list[dict],
+    attachments_data: list[dict],
+) -> None:
+    exported_at = datetime.now(timezone.utc).isoformat()
+    readme = (
+        f"Export personnel RGPD — Conversations\n"
+        f"Utilisateur : {profile_data['username']} (ID #{profile_data['id']})\n"
+        f"Date d'export (UTC) : {exported_at}\n\n"
+        f"Contenu de l'archive :\n"
+        f"- profile.json : informations de profil et paramètres\n"
+        f"- channels.json : canaux accessibles ({len(channels_data)})\n"
+        f"- messages.json : messages publiés par le compte ({len(messages_data)})\n"
+        f"- dm_messages.json : historique des messages directs ({len(dm_messages_data)})\n"
+        f"- reactions.json : réactions ajoutées ({len(reactions_data)})\n"
+        f"- attachments/ : pièces jointes et notes vocales envoyées ({len(attachments_data)})\n"
+    )
+    clean_attachments = []
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("README.txt", readme)
+        zf.writestr("profile.json", json.dumps(profile_data, ensure_ascii=False, indent=2))
+        zf.writestr("channels.json", json.dumps(channels_data, ensure_ascii=False, indent=2))
+        zf.writestr("messages.json", json.dumps(messages_data, ensure_ascii=False, indent=2))
+        zf.writestr("dm_messages.json", json.dumps(dm_messages_data, ensure_ascii=False, indent=2))
+        zf.writestr("reactions.json", json.dumps(reactions_data, ensure_ascii=False, indent=2))
+
+        avatar_file = profile_data.get("avatar") or ""
+        if avatar_file:
+            av_path = os.path.join(AVATAR_DIR, os.path.basename(avatar_file))
+            if os.path.isfile(av_path):
+                zf.write(av_path, arcname=f"avatar/{os.path.basename(avatar_file)}")
+
+        for att in attachments_data:
+            stored = os.path.basename(att.get("stored_name") or "")
+            safe_orig = re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(att.get("filename") or "fichier"))
+            arcname = f"attachments/{att['id']}_{safe_orig}"
+            src_path = os.path.join(UPLOAD_DIR, stored) if stored else ""
+            included = False
+            if src_path and os.path.isfile(src_path):
+                zf.write(src_path, arcname=arcname)
+                included = True
+            clean_attachments.append({
+                "id": att["id"],
+                "message_id": att["message_id"],
+                "filename": att["filename"],
+                "mime_type": att["mime_type"],
+                "size": att["size"],
+                "is_voice": bool(att["is_voice"]),
+                "created_at": att["created_at"],
+                "archive_path": arcname if included else None,
+            })
+        zf.writestr("attachments.json", json.dumps(clean_attachments, ensure_ascii=False, indent=2))
+
+
+@app.get("/api/profile/export")
+async def export_personal_data(background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
+    if not check_rate_limit(f"gdpr-export:user:{user['id']}", 3, 600):
+        raise HTTPException(429, "Trop d'exports demandés. Réessaie dans quelques minutes.")
+
     db = await get_db()
     try:
-        cur = await db.execute("SELECT avatar FROM users WHERE id = ?", (target_id,))
-        target_row = await cur.fetchone()
-        if not target_row:
-            raise HTTPException(404, "Utilisateur introuvable.")
-        old_avatar = target_row["avatar"]
-
-        await db.execute("UPDATE channels SET created_by = NULL WHERE created_by = ?", (target_id,))
-        await db.execute("DELETE FROM users WHERE id = ?", (target_id,))
-        await db.execute(
-            "DELETE FROM channels WHERE type = 'dm' AND id NOT IN (SELECT DISTINCT channel_id FROM channel_members)"
+        u_cur = await db.execute(
+            """
+            SELECT id, username, display_name, bio, role, status, auto_away_minutes,
+                   avatar, totp_enabled, created_at
+            FROM users WHERE id = ?
+            """,
+            (user["id"],),
         )
-        await db.commit()
+        u_row = await u_cur.fetchone()
+        if not u_row:
+            raise HTTPException(404, "Utilisateur introuvable.")
+        profile_data = dict(u_row)
+        profile_data["totp_enabled"] = bool(profile_data["totp_enabled"])
+
+        c_cur = await db.execute(
+            """
+            SELECT DISTINCT c.id, c.name, c.type, c.created_at
+            FROM channels c
+            LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
+            WHERE c.type = 'public' OR cm.user_id IS NOT NULL
+            ORDER BY c.id ASC
+            """,
+            (user["id"],),
+        )
+        channels_data = [dict(r) for r in await c_cur.fetchall()]
+
+        m_cur = await db.execute(
+            """
+            SELECT m.id, m.channel_id, c.name AS channel_name, c.type AS channel_type,
+                   m.content, m.edited_at, m.pinned, m.reply_to_id, m.created_at
+            FROM messages m
+            JOIN channels c ON c.id = m.channel_id
+            LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
+            WHERE m.user_id = ? AND m.webhook_name IS NULL
+              AND (c.type = 'public' OR cm.user_id IS NOT NULL)
+            ORDER BY m.id ASC
+            """,
+            (user["id"], user["id"]),
+        )
+        messages_data = [dict(r) for r in await m_cur.fetchall()]
+
+        dm_cur = await db.execute(
+            """
+            SELECT m.id, m.channel_id, m.user_id,
+                   COALESCE(NULLIF(u.display_name, ''), u.username) AS author,
+                   m.content, m.edited_at, m.created_at
+            FROM messages m
+            JOIN channels c ON c.id = m.channel_id
+            JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
+            JOIN users u ON u.id = m.user_id
+            WHERE c.type = 'dm'
+            ORDER BY m.id ASC
+            """,
+            (user["id"],),
+        )
+        dm_messages_data = [dict(r) for r in await dm_cur.fetchall()]
+
+        r_cur = await db.execute(
+            """
+            SELECT r.message_id, r.emoji
+            FROM reactions r
+            JOIN messages m ON m.id = r.message_id
+            JOIN channels c ON c.id = m.channel_id
+            LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
+            WHERE r.user_id = ? AND (c.type = 'public' OR cm.user_id IS NOT NULL)
+            ORDER BY r.message_id ASC
+            """,
+            (user["id"], user["id"]),
+        )
+        reactions_data = [dict(r) for r in await r_cur.fetchall()]
+
+        a_cur = await db.execute(
+            """
+            SELECT a.id, a.message_id, a.filename, a.stored_name, a.mime_type, a.size, a.is_voice, a.created_at
+            FROM attachments a
+            JOIN messages m ON m.id = a.message_id
+            WHERE m.user_id = ? AND m.webhook_name IS NULL
+            ORDER BY a.id ASC
+            """,
+            (user["id"],),
+        )
+        attachments_data = [dict(r) for r in await a_cur.fetchall()]
     finally:
         await db.close()
 
-    if old_avatar:
-        old_path = os.path.join(AVATAR_DIR, os.path.basename(old_avatar))
-        if os.path.exists(old_path):
-            await asyncio.to_thread(os.remove, old_path)
+    fd, tmp_zip = tempfile.mkstemp(suffix=".zip")
+    os.close(fd)
+    await asyncio.to_thread(
+        _build_gdpr_zip,
+        tmp_zip,
+        profile_data,
+        channels_data,
+        messages_data,
+        dm_messages_data,
+        reactions_data,
+        attachments_data,
+    )
+    background_tasks.add_task(os.remove, tmp_zip)
+    safe_username = re.sub(r"[^a-zA-Z0-9_-]", "_", profile_data["username"])
+    dl_name = f"conversations-export-{safe_username}-{datetime.now().strftime('%Y%m%d_%H%M')}.zip"
+    return FileResponse(tmp_zip, media_type="application/zip", filename=dl_name)
 
+
+@app.post("/api/profile/delete")
+async def delete_own_account(
+    payload: SelfDeletePayload,
+    response: Response,
+    user: dict = Depends(get_current_user),
+):
+    if not check_rate_limit(f"self-delete:user:{user['id']}", 5, 300):
+        raise HTTPException(429, "Trop de tentatives. Réessaie dans 5 minutes.")
+
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT password_hash, role, totp_enabled, totp_secret FROM users WHERE id = ?",
+            (user["id"],),
+        )
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Utilisateur introuvable.")
+        if not verify_password(payload.password, row["password_hash"]):
+            raise HTTPException(401, "Mot de passe incorrect.")
+        if row["totp_enabled"]:
+            if not payload.totp_code or verify_totp_step(row["totp_secret"], payload.totp_code) is None:
+                raise HTTPException(401, "Code 2FA invalide ou requis.")
+
+        if row["role"] == "admin":
+            adm_cur = await db.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND id != ?", (user["id"],))
+            if int((await adm_cur.fetchone())["c"]) == 0:
+                raise HTTPException(400, "Impossible de supprimer le dernier administrateur de l'instance.")
+
+        old_avatar, stored_files = await _delete_user_account_db(db, user["id"])
+    finally:
+        await db.close()
+
+    await _cleanup_deleted_user_files(old_avatar, stored_files)
+    for ws in list(manager.active.get(user["id"], [])):
+        try:
+            await ws.close(code=1008)
+        except Exception:
+            pass
+    response.delete_cookie(COOKIE_NAME)
+    await manager.broadcast_all({"type": "channels_refresh"})
+    return {"ok": True}
+
+
+@app.delete("/api/admin/users/{target_id}")
+async def delete_user(target_id: int, user: dict = Depends(require_admin)):
+    if target_id == user["id"]:
+        raise HTTPException(400, "Tu ne peux pas supprimer ton propre compte depuis l'administration.")
+    db = await get_db()
+    try:
+        old_avatar, stored_files = await _delete_user_account_db(db, target_id)
+    finally:
+        await db.close()
+
+    await _cleanup_deleted_user_files(old_avatar, stored_files)
+    for ws in list(manager.active.get(target_id, [])):
+        try:
+            await ws.close(code=1008)
+        except Exception:
+            pass
     await manager.broadcast_all({"type": "channels_refresh"})
     return {"ok": True}
 
@@ -1565,6 +1842,83 @@ def _run_sqlite_backup(src_path: str, dst_path: str):
         src.close()
 
 
+def _sweep_orphan_files(valid_uploads: set[str], valid_avatars: set[str]) -> int:
+    removed = 0
+    for folder, allowed in ((UPLOAD_DIR, valid_uploads), (AVATAR_DIR, valid_avatars)):
+        if not os.path.isdir(folder):
+            continue
+        for entry in os.listdir(folder):
+            if entry.startswith(".") or entry in allowed:
+                continue
+            full_path = os.path.join(folder, entry)
+            if os.path.isfile(full_path):
+                try:
+                    os.remove(full_path)
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
+def _run_sqlite_vacuum(db_path: str) -> None:
+    conn = sqlite3.connect(db_path, timeout=10.0)
+    try:
+        conn.execute("VACUUM;")
+    finally:
+        conn.close()
+
+
+async def run_retention_and_maintenance(retention_days: int | None = None, vacuum: bool = False) -> dict:
+    days = RETENTION_DAYS if retention_days is None else max(0, int(retention_days))
+    deleted_messages = 0
+
+    db = await get_db()
+    try:
+        if days > 0:
+            cutoff_modifier = f"-{days} days"
+            cur = await db.execute(
+                "DELETE FROM messages WHERE created_at < datetime('now', ?)",
+                (cutoff_modifier,),
+            )
+            deleted_messages = max(0, cur.rowcount or 0)
+
+        u_cur = await db.execute("SELECT stored_name FROM attachments")
+        valid_uploads = {os.path.basename(r["stored_name"]) for r in await u_cur.fetchall() if r["stored_name"]}
+
+        av_cur = await db.execute(
+            """
+            SELECT avatar FROM users WHERE avatar != ''
+            UNION
+            SELECT avatar FROM incoming_webhooks WHERE avatar != ''
+            """
+        )
+        valid_avatars = {os.path.basename(r["avatar"]) for r in await av_cur.fetchall() if r["avatar"]}
+
+        await db.execute("INSERT INTO messages_fts(messages_fts) VALUES('optimize');")
+        await db.commit()
+        await db.execute("PRAGMA optimize;")
+        try:
+            await db.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        except sqlite3.OperationalError:
+            await db.execute("PRAGMA wal_checkpoint(PASSIVE);")
+    finally:
+        await db.close()
+
+    deleted_orphans = await asyncio.to_thread(_sweep_orphan_files, valid_uploads, valid_avatars)
+    if vacuum and os.path.exists(DB_PATH):
+        await asyncio.to_thread(_run_sqlite_vacuum, DB_PATH)
+
+    db_size = os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0
+    return {
+        "ok": True,
+        "retention_days": days,
+        "deleted_messages": deleted_messages,
+        "deleted_orphan_files": deleted_orphans,
+        "vacuumed": vacuum,
+        "db_size_bytes": db_size,
+    }
+
+
 @app.get("/api/admin/backup")
 async def download_backup(background_tasks: BackgroundTasks, user: dict = Depends(require_admin)):
     fd, tmp_path = tempfile.mkstemp(suffix=".db")
@@ -1572,6 +1926,11 @@ async def download_backup(background_tasks: BackgroundTasks, user: dict = Depend
     await asyncio.to_thread(_run_sqlite_backup, DB_PATH, tmp_path)
     background_tasks.add_task(os.remove, tmp_path)
     return FileResponse(tmp_path, media_type="application/octet-stream", filename=f"conversations-backup-{datetime.now().strftime('%Y%m%d_%H%M')}.db")
+
+
+@app.post("/api/admin/maintenance")
+async def trigger_admin_maintenance(user: dict = Depends(require_admin)):
+    return await run_retention_and_maintenance(vacuum=True)
 
 
 # --- Upload fichiers & Vocaux ---

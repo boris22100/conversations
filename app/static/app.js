@@ -1568,3 +1568,56 @@ $("message-input").addEventListener("keydown", (e) => {
     if (el) new MutationObserver(syncAriaCurrent).observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   });
 })();
+
+// --- Souveraineté : suppression de compte self-service & maintenance admin ---
+(function initSovereigntyHandlers() {
+  const modalProf = document.getElementById("modal-profile");
+  const totpBox = document.getElementById("prof-delete-totp-box");
+  if (modalProf && totpBox) {
+    new MutationObserver(() => {
+      totpBox.classList.toggle("hidden", !Boolean(state.me?.totp_enabled));
+    }).observe(modalProf, { attributes: true, attributeFilter: ["class"] });
+  }
+
+  const delForm = document.getElementById("self-delete-form");
+  if (delForm) {
+    delForm.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!confirm("Confirmer la suppression définitive de ton compte et de tes données ?")) return;
+      const msg = document.getElementById("prof-delete-msg");
+      try {
+        await api("/api/profile/delete", {
+          method: "POST",
+          body: JSON.stringify({
+            password: document.getElementById("prof-delete-pwd").value,
+            totp_code: document.getElementById("prof-delete-totp")?.value || "",
+          }),
+        });
+        location.reload();
+      } catch (err) {
+        msg.textContent = err.message;
+        msg.className = "text-xs text-rose-400";
+      }
+    };
+  }
+
+  const maintBtn = document.getElementById("btn-admin-maintenance");
+  if (maintBtn) {
+    maintBtn.onclick = async () => {
+      const msg = document.getElementById("admin-maintenance-msg");
+      maintBtn.disabled = true;
+      try {
+        const res = await api("/api/admin/maintenance", { method: "POST" });
+        const sizeKb = Math.round((res.db_size_bytes || 0) / 1024);
+        msg.textContent = `Maintenance OK — ${res.deleted_messages} message(s) purgé(s), ${res.deleted_orphan_files} fichier(s) orphelin(s) supprimé(s), BDD : ${sizeKb} Ko.`;
+        msg.className = "text-xs text-accent mt-1";
+      } catch (err) {
+        msg.textContent = err.message;
+        msg.className = "text-xs text-rose-400 mt-1";
+      } finally {
+        maintBtn.disabled = false;
+      }
+    };
+  }
+})();
+

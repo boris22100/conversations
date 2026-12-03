@@ -629,3 +629,122 @@ def test_presence_broadcast_debounced():
 
     asyncio.run(_run())
 
+def test_gdpr_export_isolation_and_self_service_account_deletion():
+    import io
+    import json
+    import zipfile
+
+    with TestClient(app) as admin_client, TestClient(app) as user_client:
+        assert admin_client.post("/api/auth/login", json={"username": "admin", "password": "password123"}).status_code == 200
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+        assert user_client.post(
+            "/api/auth/register",
+            json={"username": "rgpduser", "password": "password123", "invite_code": inv},
+        ).status_code == 200
+
+        pub_id = admin_client.post("/api/channels", json={"name": "rgpd-pub", "type": "public", "member_ids": []}).json()["id"]
+        priv_id = admin_client.post("/api/channels", json={"name": "rgpd-secret", "type": "private", "member_ids": []}).json()["id"]
+
+        # L'admin écrit un message confidentiel dans le canal privé
+        with admin_client.websocket_connect("/ws") as ws_a:
+            ws_a.receive_json()
+            ws_a.send_json({"type": "message", "channel_id": priv_id, "content": "CONFIDENTIEL_ADMIN_ONLY"})
+            ev = ws_a.receive_json()
+            while ev.get("type") != "message":
+                ev = ws_a.receive_json()
+
+        # L'utilisateur envoie un message public et téléverse une pièce jointe
+        with user_client.websocket_connect("/ws") as ws_u:
+            ws_u.receive_json()
+            ws_u.send_json({"type": "message", "channel_id": pub_id, "content": "Mon message exportable"})
+            ev = ws_u.receive_json()
+            while ev.get("type") != "message":
+                ev = ws_u.receive_json()
+
+        up = user_client.post(
+            f"/api/channels/{pub_id}/upload",
+            files={"file": ("note.txt", b"Contenu souverain", "text/plain")},
+            data={"content": "Fichier joint", "is_voice": "false"},
+        )
+        assert up.status_code == 200
+        file_id = up.json()["attachments"][0]["id"]
+
+        # 1. Export RGPD ZIP : contient ses messages & fichiers, zéro fuite du canal privé
+        r_exp = user_client.get("/api/profile/export")
+        assert r_exp.status_code == 200
+        assert r_exp.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(r_exp.content), "r") as zf:
+            names = zf.namelist()
+            assert "profile.json" in names
+            assert "messages.json" in names
+            assert "attachments.json" in names
+            msgs_exported = json.loads(zf.read("messages.json").decode("utf-8"))
+            assert any(m["content"] == "Mon message exportable" for m in msgs_exported)
+            assert not any("CONFIDENTIEL_ADMIN_ONLY" in m["content"] for m in msgs_exported)
+            att_files = [n for n in names if n.startswith("attachments/")]
+            assert len(att_files) == 1
+            assert zf.read(att_files[0]) == b"Contenu souverain"
+
+        # 2. Protection du dernier administrateur
+        r_last_adm = admin_client.post("/api/profile/delete", json={"password": "password123"})
+        assert r_last_adm.status_code == 400
+
+        # 3. Suppression self-service avec mauvais mot de passe -> 401
+        assert user_client.post("/api/profile/delete", json={"password": "wrong"}).status_code == 401
+
+        # 4. Suppression self-service valide -> 200 + fichier supprimé + session révoquée
+        r_del = user_client.post("/api/profile/delete", json={"password": "password123"})
+        assert r_del.status_code == 200
+        assert user_client.get("/api/auth/me").status_code == 401
+        assert admin_client.get(f"/api/files/{file_id}").status_code == 404
+
+
+def test_retention_policy_and_sqlite_maintenance():
+    import asyncio
+    import os
+    from app.database import UPLOAD_DIR, get_db
+    from app.main import run_retention_and_maintenance
+
+    with TestClient(app) as admin_client:
+        assert admin_client.post("/api/auth/login", json={"username": "admin", "password": "password123"}).status_code == 200
+        ch_id = admin_client.post("/api/channels", json={"name": "retention-test", "type": "public", "member_ids": []}).json()["id"]
+
+        with admin_client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+            ws.send_json({"type": "message", "channel_id": ch_id, "content": "Ancien message à purger"})
+            ev = ws.receive_json()
+            while ev.get("type") != "message":
+                ev = ws.receive_json()
+            old_msg_id = ev["message"]["id"]
+
+        # Vieillir artificiellement le message de 45 jours + créer un fichier orphelin
+        orphan_path = os.path.join(UPLOAD_DIR, "orphan_leftover_test.bin")
+
+        async def _prepare():
+            db = await get_db()
+            try:
+                await db.execute(
+                    "UPDATE messages SET created_at = datetime('now', '-45 days') WHERE id = ?",
+                    (old_msg_id,),
+                )
+                await db.commit()
+            finally:
+                await db.close()
+            os.makedirs(UPLOAD_DIR, exist_ok=True)
+            with open(orphan_path, "wb") as f:
+                f.write(b"orphan")
+
+        asyncio.run(_prepare())
+        assert os.path.isfile(orphan_path)
+
+        # Exécuter la rétention à 30 jours -> purge du message ancien + fichier orphelin
+        res = asyncio.run(run_retention_and_maintenance(retention_days=30, vacuum=False))
+        assert res["deleted_messages"] >= 1
+        assert res["deleted_orphan_files"] >= 1
+        assert not os.path.isfile(orphan_path)
+
+        # Endpoint admin POST /api/admin/maintenance -> 200 + VACUUM OK
+        r_maint = admin_client.post("/api/admin/maintenance")
+        assert r_maint.status_code == 200
+        assert r_maint.json()["vacuumed"] is True
+
