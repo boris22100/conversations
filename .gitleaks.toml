@@ -1,0 +1,15 @@
+title = "Conversations Gitleaks Allowlist"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Faux positifs connus (exemples documentaires et fixtures de tests)"
+paths = [
+  '''^README\.md$''',
+  '''^tests/test_security\.py$''',
+]
+regexes = [
+  '''remplace-moi-par-une-cle-aleatoire-de-plus-de-32-caracteres''',
+  '''une-cle-aleatoire-de-plus-de-32-caracteres''',
+]
