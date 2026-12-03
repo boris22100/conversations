@@ -368,9 +368,10 @@ async def init_db():
             "INSERT OR IGNORE INTO settings (key, value) VALUES ('jitsi_url', 'https://meet.jit.si')"
         )
 
-        cur = await db.execute("SELECT COUNT(*) as c FROM messages_fts")
-        if (await cur.fetchone())["c"] == 0:
-            await db.execute("INSERT INTO messages_fts(rowid, content) SELECT id, content FROM messages")
+        msg_cnt = (await (await db.execute("SELECT COUNT(*) as c FROM messages")).fetchone())["c"]
+        fts_cnt = (await (await db.execute("SELECT COUNT(*) as c FROM messages_fts_docsize")).fetchone())["c"]
+        if msg_cnt > 0 and fts_cnt == 0:
+            await db.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild');")
 
         await db.commit()
     finally:

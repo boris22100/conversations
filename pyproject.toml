@@ -1,0 +1,19 @@
+[project]
+name = "conversations"
+version = "0.8.0"
+description = "Messagerie temps réel auto-hébergée, légère et souveraine (FastAPI + SQLite WAL + WebSockets)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Boris Mallach" }]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"

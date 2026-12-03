@@ -22,14 +22,14 @@ async def healthcheck():
         jm = str((await jm_cur.fetchone())[0]).lower()
         return {
             "status": "ok",
-            "version": "0.7.0",
+            "version": "0.8.0",
             "db": "ok",
             "journal_mode": jm,
         }
     except Exception as exc:
         return JSONResponse(
             status_code=503,
-            content={"status": "degraded", "version": "0.7.0", "db": str(exc)},
+            content={"status": "degraded", "version": "0.8.0", "db": str(exc)},
         )
     finally:
         await db.close()
@@ -63,7 +63,7 @@ async def prometheus_metrics(request: Request):
     if not authorized:
         raise HTTPException(401, "Accès aux métriques refusé (en-tête Authorization: Bearer METRICS_TOKEN ou session administrateur requis).")
 
-    body = await render_prometheus_metrics("0.7.0")
+    body = await render_prometheus_metrics("0.8.0")
     return Response(content=body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
