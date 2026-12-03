@@ -177,3 +177,41 @@ async def download_file(attachment_id: int, user: dict = Depends(get_current_use
         return FileResponse(path, media_type=att["mime_type"], filename=att["filename"])
     finally:
         await db.close()
+
+@router.get("/api/channels/{channel_id}/media")
+async def list_channel_media(
+    channel_id: int,
+    kind: str = "all",
+    limit: int = 60,
+    access: dict = Depends(require_channel_access),
+):
+    if kind not in ("all", "images", "files", "voice"):
+        raise HTTPException(400, "Filtre média invalide.")
+    clamped_limit = max(1, min(limit, 120))
+    where_kind = ""
+    if kind == "images":
+        where_kind = " AND a.is_voice = 0 AND a.mime_type LIKE 'image/%'"
+    elif kind == "voice":
+        where_kind = " AND a.is_voice = 1"
+    elif kind == "files":
+        where_kind = " AND a.is_voice = 0 AND a.mime_type NOT LIKE 'image/%'"
+
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute(
+            f"""
+            SELECT a.id, a.message_id, a.filename, a.mime_type, a.size, a.is_voice, a.created_at,
+                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) AS username
+            FROM attachments a
+            JOIN messages m ON m.id = a.message_id
+            JOIN users u ON u.id = m.user_id
+            WHERE m.channel_id = ? {where_kind}
+            ORDER BY a.id DESC
+            LIMIT ?
+            """,
+            (channel_id, clamped_limit),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+

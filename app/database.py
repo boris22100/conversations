@@ -6,7 +6,7 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
@@ -36,6 +36,13 @@ COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
         "Colonne OIDC subject sur users",
         [
             ("users", "oidc_sub", "oidc_sub TEXT NOT NULL DEFAULT ''"),
+        ],
+    ),
+    (
+        4,
+        "Colonne sourdine par canal sur channel_reads",
+        [
+            ("channel_reads", "muted", "muted INTEGER NOT NULL DEFAULT 0"),
         ],
     ),
 ]
@@ -218,6 +225,7 @@ async def init_db():
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
                 last_read_msg_id INTEGER NOT NULL DEFAULT 0,
+                muted INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (user_id, channel_id)
             );
 

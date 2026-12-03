@@ -83,12 +83,14 @@ async def dispatch_web_push(
         if channel_type == "public":
             cur = await db.execute(
                 """
-                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.username, u.status, u.vip_user_ids
+                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.username, u.status, u.vip_user_ids,
+                       COALESCE(cr.muted, 0) AS channel_muted
                 FROM push_subscriptions s
                 JOIN users u ON u.id = s.user_id
+                LEFT JOIN channel_reads cr ON cr.user_id = s.user_id AND cr.channel_id = ?
                 WHERE s.user_id != ?
                 """,
-                (sender_id,),
+                (channel_id, sender_id),
             )
         else:
             targets = [uid for uid in members if uid != sender_id]
@@ -97,12 +99,14 @@ async def dispatch_web_push(
             placeholders = ",".join("?" * len(targets))
             cur = await db.execute(
                 f"""
-                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.username, u.status, u.vip_user_ids
+                SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.username, u.status, u.vip_user_ids,
+                       COALESCE(cr.muted, 0) AS channel_muted
                 FROM push_subscriptions s
                 JOIN users u ON u.id = s.user_id
+                LEFT JOIN channel_reads cr ON cr.user_id = s.user_id AND cr.channel_id = ?
                 WHERE s.user_id IN ({placeholders})
                 """,
-                targets,
+                [channel_id, *targets],
             )
         subs = [dict(r) for r in await cur.fetchall()]
     finally:
@@ -120,6 +124,8 @@ async def dispatch_web_push(
     expired_ids: list[int] = []
     for s in subs:
         is_mentioned = (s.get("username") or "").lower() in mentioned_usernames
+        if int(s.get("channel_muted") or 0) == 1 and not is_mentioned:
+            continue
         eff_status = manager.get_effective_status(s["user_id"])
         pref_status = s["status"] or "online"
         if (eff_status == "busy" or pref_status == "busy") and not is_mentioned:

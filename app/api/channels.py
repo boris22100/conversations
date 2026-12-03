@@ -45,13 +45,17 @@ async def list_channels(user: dict = Depends(get_current_user)):
                          (SELECT cr.last_read_msg_id FROM channel_reads cr WHERE cr.user_id = ? AND cr.channel_id = c.id),
                          0
                        )
-                   ) AS unread_count
+                   ) AS unread_count,
+                   COALESCE(
+                     (SELECT cr.muted FROM channel_reads cr WHERE cr.user_id = ? AND cr.channel_id = c.id),
+                     0
+                   ) AS muted
             FROM channels c
             LEFT JOIN channel_members cm ON c.id = cm.channel_id
             WHERE c.type = 'public' OR cm.user_id = ?
             ORDER BY c.type DESC, c.name ASC
             """,
-            (user["id"], user["id"], user["id"]),
+            (user["id"], user["id"], user["id"], user["id"]),
         )
         channels = []
         for row in await cur.fetchall():
@@ -347,3 +351,32 @@ async def sync_messages(
         }
     finally:
         await db.close()
+
+class MuteChannelPayload(BaseModel):
+    muted: bool
+
+
+@router.post("/api/channels/{channel_id}/mute")
+async def toggle_mute_channel(
+    channel_id: int,
+    payload: MuteChannelPayload,
+    access: dict = Depends(require_channel_access),
+):
+    user = access["user"]
+    muted_int = 1 if payload.muted else 0
+    db = await db_mod.get_db()
+    try:
+        await db.execute(
+            """
+            INSERT INTO channel_reads (user_id, channel_id, last_read_msg_id, muted)
+            VALUES (?, ?, 0, ?)
+            ON CONFLICT(user_id, channel_id) DO UPDATE SET
+                muted = excluded.muted
+            """,
+            (user["id"], channel_id, muted_int),
+        )
+        await db.commit()
+        return {"ok": True, "channel_id": channel_id, "muted": bool(muted_int)}
+    finally:
+        await db.close()
+

@@ -177,6 +177,9 @@ async def list_pinned_messages(channel_id: int, access: dict = Depends(require_c
 
 @router.post("/api/messages/{message_id}/pin")
 async def toggle_pin_message(message_id: int, user: dict = Depends(get_current_user)):
+    pin_role = os.getenv("PIN_ROLE", "member").strip().lower()
+    if pin_role == "admin" and user["role"] != "admin":
+        raise HTTPException(403, "L'épinglage des messages est réservé aux administrateurs.")
     if not check_rate_limit(f"pin:user:{user['id']}", 5, 60):
         raise HTTPException(429, "Trop d'actions d'épinglage. Réessaie dans une minute.")
 
@@ -301,6 +304,7 @@ async def search_messages(
     q: str,
     response: Response,
     channel_id: int | None = None,
+    author: str | None = None,
     limit: int = 20,
     offset: int = 0,
     user: dict = Depends(get_current_user),
@@ -316,10 +320,14 @@ async def search_messages(
     db = await db_mod.get_db()
     try:
         params: list = [user["id"], fts_query]
-        chan_filter = ""
+        extra_filters = ""
         if channel_id is not None and channel_id > 0:
-            chan_filter = " AND m.channel_id = ?"
+            extra_filters += " AND m.channel_id = ?"
             params.append(channel_id)
+        clean_author = (author or "").strip().lstrip("@")
+        if clean_author:
+            extra_filters += " AND (LOWER(u.username) = LOWER(?) OR LOWER(u.display_name) LIKE LOWER(?) OR LOWER(COALESCE(m.webhook_name, '')) LIKE LOWER(?))"
+            params.extend([clean_author, f"%{clean_author}%", f"%{clean_author}%"])
         params.extend([clamped_limit + 1, clamped_offset])
 
         cur = await db.execute(
@@ -334,7 +342,7 @@ async def search_messages(
             LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
             WHERE messages_fts MATCH ?
               AND (c.type = 'public' OR cm.user_id IS NOT NULL)
-              {chan_filter}
+              {extra_filters}
             ORDER BY m.id DESC
             LIMIT ? OFFSET ?
             """,

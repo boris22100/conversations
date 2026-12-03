@@ -2,6 +2,15 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.7.0] - 2026-12-03
+
+### Ajouté
+- **File d'attente d'envoi hors-ligne (*Outbox*)** : persistance locale (`localStorage`) des messages saisis lors d'une coupure réseau/WebSocket et envoi séquentiel automatique dès la reconnexion.
+- **Sourdine par canal (`POST /api/channels/{id}/mute`) & Badge PWA (`navigator.setAppBadge`)** : mise en sourdine par canal ou DM (coupe les notifications Web Push et les pastilles globales sauf `@mention`), avec synchronisation du badge natif de l'application installée.
+- **Galerie média par canal (`GET /api/channels/{id}/media`)** : modale dédiée regroupant les images, documents et notes vocales partagés dans le salon courant avec filtres et téléchargement direct.
+- **Politique d'épinglage (`PIN_ROLE=member|admin`)** : possibilité de restreindre l'épinglage des messages aux seuls administrateurs.
+- **Recherche enrichie** : filtre par auteur (`author`) dans `GET /api/search` et surlignage visuel des termes correspondants.
+
 ## [0.6.8] - 2026-12-03
 
 ### Sécurité
