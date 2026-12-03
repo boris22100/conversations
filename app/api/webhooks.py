@@ -15,6 +15,7 @@ from ..services.common import (
     _process_avatar_bytes,
     _remove_avatar_file,
     format_avatar_url,
+    log_audit_event,
     require_admin,
 )
 from ..ws import manager
@@ -144,8 +145,10 @@ async def create_incoming_webhook(payload: IncomingWebhookCreate, user: dict = D
     db = await db_mod.get_db()
     try:
         cur = await db.execute("INSERT INTO incoming_webhooks (channel_id, name, token, created_by) VALUES (?, ?, ?, ?)", (payload.channel_id, name, token, user["id"]))
+        wid = cur.lastrowid
+        await log_audit_event(db, user["id"], user["username"], "webhook.in_created", "incoming_webhook", wid, name)
         await db.commit()
-        return {"id": cur.lastrowid, "name": name, "token": token, "channel_id": payload.channel_id, "avatar_url": ""}
+        return {"id": wid, "name": name, "token": token, "channel_id": payload.channel_id, "avatar_url": ""}
     finally:
         await db.close()
 
@@ -208,6 +211,7 @@ async def delete_incoming_webhook(webhook_id: int, user: dict = Depends(require_
     try:
         cur = await db.execute("SELECT avatar FROM incoming_webhooks WHERE id = ?", (webhook_id,))
         hook = await cur.fetchone()
+        await log_audit_event(db, user["id"], user["username"], "webhook.in_deleted", "incoming_webhook", webhook_id)
         await db.execute("DELETE FROM incoming_webhooks WHERE id = ?", (webhook_id,))
         await db.commit()
         if hook:
@@ -301,8 +305,10 @@ async def create_outgoing_webhook(payload: OutgoingWebhookCreate, user: dict = D
             "INSERT INTO outgoing_webhooks (channel_id, name, target_url, trigger_word, secret) VALUES (?, ?, ?, ?, ?)",
             (payload.channel_id, name, url, payload.trigger_word.strip(), payload.secret.strip()),
         )
+        wid = cur.lastrowid
+        await log_audit_event(db, user["id"], user["username"], "webhook.out_created", "outgoing_webhook", wid, name)
         await db.commit()
-        return {"id": cur.lastrowid, "name": name}
+        return {"id": wid, "name": name}
     finally:
         await db.close()
 
@@ -311,6 +317,7 @@ async def create_outgoing_webhook(payload: OutgoingWebhookCreate, user: dict = D
 async def delete_outgoing_webhook(webhook_id: int, user: dict = Depends(require_admin)):
     db = await db_mod.get_db()
     try:
+        await log_audit_event(db, user["id"], user["username"], "webhook.out_deleted", "outgoing_webhook", webhook_id)
         await db.execute("DELETE FROM outgoing_webhooks WHERE id = ?", (webhook_id,))
         await db.commit()
         return {"ok": True}

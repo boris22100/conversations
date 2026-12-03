@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Conversations v0.6.3</title>
+  <title>Conversations v0.6.4</title>
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v0.6.3</span>
+            <span class="text-xs font-mono text-muted">v0.6.4</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -53,12 +53,21 @@
           Se connecter
         </button>
       </form>
+
+      <div id="oidc-login-box" class="hidden mt-4 pt-4 border-t border-theme space-y-2">
+        <a id="btn-oidc-login" href="/api/auth/oidc/login" class="w-full flex items-center justify-center gap-2 bg-input hover:opacity-85 border border-theme font-medium py-2.5 rounded-xl text-sm transition">
+          <span>🔐</span>
+          <span id="oidc-provider-label">Continuer avec SSO</span>
+        </a>
+      </div>
     </div>
   </main>
 
   <!-- Interface Principale -->
   <div id="app-view" class="hidden h-full flex p-2.5 gap-2.5 bg-app">
-    <a href="#message-input" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl btn-accent text-xs font-semibold shadow-lg">Aller directement à la discussion</a>
+    <div role="region" aria-label="Accès rapide" class="sr-only focus-within:not-sr-only">
+      <a href="#message-input" class="focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl btn-accent text-xs font-semibold shadow-lg">Aller directement à la discussion</a>
+    </div>
     <!-- Sidebar -->
     <aside aria-label="Navigation des canaux et membres" class="w-64 bg-sidebar border border-theme rounded-2xl flex flex-col shrink-0 overflow-hidden shadow-lg">
       <div class="h-14 px-3.5 border-b border-theme flex items-center justify-between">
@@ -66,7 +75,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v0.6.3</span>
+            <span class="text-[11px] font-mono text-muted">v0.6.4</span>
           </div>
         </div>
         <span id="ws-status" role="status" aria-label="Statut temps réel connecté" class="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Connecté"></span>
@@ -368,6 +377,7 @@
         <button data-tab="jitsi" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">Jitsi</button>
         <button data-tab="wh-in" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">WH Entrants</button>
         <button data-tab="wh-out" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">WH Sortants</button>
+        <button data-tab="audit" role="tab" class="admin-tab flex-1 py-1.5 rounded-lg text-muted">Audit</button>
       </div>
 
       <div class="overflow-y-auto flex-1 space-y-4">
@@ -444,6 +454,11 @@
             <button type="submit" class="col-span-2 py-2 btn-accent rounded-xl text-xs font-medium">Ajouter le webhook sortant</button>
           </form>
           <div id="wh-out-list" class="space-y-2 text-sm"></div>
+        </div>
+
+        <div id="admin-panel-audit" class="admin-panel hidden space-y-2">
+          <p class="text-xs text-muted">Journal des actions d'administration et événements d'authentification récents.</p>
+          <div id="admin-audit-list" class="space-y-1.5 text-xs"></div>
         </div>
       </div>
     </div>

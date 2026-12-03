@@ -15,6 +15,7 @@ from ..services.common import (
     _cleanup_deleted_user_files,
     _delete_user_account_db,
     _run_sqlite_backup,
+    log_audit_event,
     require_admin,
     run_retention_and_maintenance,
 )
@@ -57,6 +58,7 @@ async def update_settings(payload: SettingsUpdate, user: dict = Depends(require_
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('jitsi_url', ?)",
             (url or "https://meet.jit.si",),
         )
+        await log_audit_event(db, user["id"], user["username"], "admin.settings_updated", "settings", "jitsi_url", url or "https://meet.jit.si")
         await db.commit()
         return {"jitsi_url": url or "https://meet.jit.si"}
     finally:
@@ -73,6 +75,7 @@ async def update_user_role(target_id: int, payload: RoleUpdate, user: dict = Dep
     db = await db_mod.get_db()
     try:
         await db.execute("UPDATE users SET role = ? WHERE id = ?", (payload.role, target_id))
+        await log_audit_event(db, user["id"], user["username"], "user.role_updated", "user", target_id, f"Nouveau rôle : {payload.role}")
         await db.commit()
         await manager.broadcast_all({"type": "channels_refresh"})
         return {"ok": True}
@@ -91,6 +94,7 @@ async def admin_reset_user_2fa(target_id: int, user: dict = Depends(require_admi
             "UPDATE users SET totp_secret = '', totp_enabled = 0, totp_backup_codes = '[]', totp_last_step = 0 WHERE id = ?",
             (target_id,),
         )
+        await log_audit_event(db, user["id"], user["username"], "user.2fa_reset", "user", target_id, "Réinitialisation 2FA par admin")
         await db.commit()
         await manager.broadcast_all({"type": "channels_refresh"})
         return {"ok": True}
@@ -104,6 +108,7 @@ async def delete_user(target_id: int, user: dict = Depends(require_admin)):
         raise HTTPException(400, "Tu ne peux pas supprimer ton propre compte depuis l'administration.")
     db = await db_mod.get_db()
     try:
+        await log_audit_event(db, user["id"], user["username"], "user.deleted", "user", target_id, "Suppression compte par admin")
         old_avatar, stored_files = await _delete_user_account_db(db, target_id)
     finally:
         await db.close()
@@ -149,6 +154,7 @@ async def create_invite(payload: InviteCreate, user: dict = Depends(require_admi
     db = await db_mod.get_db()
     try:
         await db.execute("INSERT INTO invites (code, created_by, max_uses, expires_at) VALUES (?, ?, ?, ?)", (code, user["id"], max(0, payload.max_uses), expires_at))
+        await log_audit_event(db, user["id"], user["username"], "invite.created", "invite", code, f"max_uses={payload.max_uses}")
         await db.commit()
         return {"code": code, "max_uses": payload.max_uses, "expires_at": expires_at}
     finally:
@@ -160,6 +166,7 @@ async def delete_invite(code: str, user: dict = Depends(require_admin)):
     db = await db_mod.get_db()
     try:
         await db.execute("DELETE FROM invites WHERE code = ?", (code,))
+        await log_audit_event(db, user["id"], user["username"], "invite.deleted", "invite", code)
         await db.commit()
         return {"ok": True}
     finally:

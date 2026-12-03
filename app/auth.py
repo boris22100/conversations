@@ -85,7 +85,7 @@ async def get_current_user(request: Request) -> dict:
     db = await get_db()
     try:
         cur = await db.execute(
-            "SELECT id, username, role FROM users WHERE id = ?",
+            "SELECT id, username, role, totp_enabled FROM users WHERE id = ?",
             (token_data["id"],),
         )
         row = await cur.fetchone()
@@ -94,4 +94,9 @@ async def get_current_user(request: Request) -> dict:
 
     if not row:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Compte inexistant ou supprimé")
-    return {"id": row["id"], "username": row["username"], "role": row["role"]}
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "role": row["role"],
+        "totp_enabled": bool(row["totp_enabled"]),
+    }

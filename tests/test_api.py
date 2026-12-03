@@ -840,3 +840,99 @@ def test_polls_single_multiple_close_and_access_control():
         ).json()["poll"]
         assert member_client.post(f"/api/polls/{priv_poll['id']}/vote", json={"option_id": priv_poll["options"][0]["id"]}).status_code == 403
 
+def test_oidc_sso_flow_audit_logs_and_observability(monkeypatch):
+    import app.api.oidc as oidc_mod
+
+    monkeypatch.setenv("OIDC_ISSUER_URL", "https://sso.example.org")
+    monkeypatch.setenv("OIDC_CLIENT_ID", "conv-client")
+    monkeypatch.setenv("OIDC_CLIENT_SECRET", "super-secret-oidc")
+    monkeypatch.setenv("OIDC_PROVIDER_NAME", "Stalwart ID")
+    monkeypatch.setenv("OIDC_AUTO_PROVISION", "true")
+    monkeypatch.setenv("METRICS_TOKEN", "prom-scrape-secret-token")
+
+    async def fake_meta(issuer: str):
+        return {
+            "issuer": issuer,
+            "authorization_endpoint": f"{issuer}/oauth/authorize",
+            "token_endpoint": f"{issuer}/oauth/token",
+            "jwks_uri": f"{issuer}/oauth/jwks",
+        }
+
+    async def fake_exchange(meta, cfg, code, code_verifier, redirect_uri, expected_nonce):
+        assert code == "auth-code-123"
+        assert len(code_verifier) >= 32
+        return {
+            "sub": "oidc-sub-alice-999",
+            "preferred_username": "alice.sso",
+            "name": "Alice SSO",
+            "nonce": expected_nonce,
+        }
+
+    monkeypatch.setattr(oidc_mod, "_fetch_oidc_metadata", fake_meta)
+    monkeypatch.setattr(oidc_mod, "_exchange_and_verify_oidc", fake_exchange)
+
+    with TestClient(app) as client:
+        # 1. Config publique OIDC
+        cfg_res = client.get("/api/auth/oidc/config")
+        assert cfg_res.status_code == 200
+        assert cfg_res.json() == {"enabled": True, "provider_name": "Stalwart ID"}
+
+        # 2. Démarrage du flux OIDC -> redirection 302 + cookie state
+        init_res = client.get("/api/auth/oidc/login", follow_redirects=False)
+        assert init_res.status_code == 302
+        loc = init_res.headers["location"]
+        assert loc.startswith("https://sso.example.org/oauth/authorize?")
+        from urllib.parse import parse_qs, urlparse
+        qs = parse_qs(urlparse(loc).query)
+        state_token = qs["state"][0]
+
+        # 3. Callback OIDC -> provisionnement automatique + cookie session
+        cb_res = client.get(
+            "/api/auth/oidc/callback",
+            params={"code": "auth-code-123", "state": state_token},
+            follow_redirects=False,
+        )
+        assert cb_res.status_code == 302
+        assert cb_res.headers["location"] == "/"
+
+        me_res = client.get("/api/auth/me")
+        assert me_res.status_code == 200
+        assert me_res.json()["username"] == "alice.sso"
+
+        # 4. /healthz & /metrics Prometheus (refus sans token, OK avec Bearer token)
+        hz = client.get("/healthz")
+        assert hz.status_code == 200
+        assert hz.json()["status"] == "ok"
+        assert hz.json()["journal_mode"] == "wal"
+
+        assert client.get("/metrics").status_code == 401
+        m_res = client.get("/metrics", headers={"Authorization": "Bearer prom-scrape-secret-token"})
+        assert m_res.status_code == 200
+        assert "conversations_ws_active_connections" in m_res.text
+        assert "conversations_messages_total" in m_res.text
+
+        # 5. Journal d'audit accessible à l'admin
+        client.post("/api/auth/logout")
+        assert client.post("/api/auth/login", json={"username": "admin", "password": "password123"}).status_code == 200
+        audit_res = client.get("/api/admin/audit-logs")
+        assert audit_res.status_code == 200
+        actions = [entry["action"] for entry in audit_res.json()]
+        assert "auth.oidc_register" in actions
+        assert "auth.login" in actions
+
+
+def test_require_admin_2fa_policy(monkeypatch):
+    with TestClient(app) as admin_client:
+        assert admin_client.post("/api/auth/login", json={"username": "admin", "password": "password123"}).status_code == 200
+        # Sans REQUIRE_ADMIN_2FA -> accès admin autorisé
+        assert admin_client.get("/api/invites").status_code == 200
+
+        # Avec REQUIRE_ADMIN_2FA=true et 2FA désactivé -> 403 sur l'administration, mais /api/profile/2fa/setup reste accessible
+        monkeypatch.setenv("REQUIRE_ADMIN_2FA", "true")
+        r_blocked = admin_client.get("/api/invites")
+        assert r_blocked.status_code == 403
+        assert "2FA" in r_blocked.json()["detail"]
+
+        r_setup = admin_client.post("/api/profile/2fa/setup")
+        assert r_setup.status_code == 200
+

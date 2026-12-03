@@ -77,10 +77,46 @@ def is_valid_emoji(value: str) -> bool:
     return True
 
 
+def is_admin_2fa_required() -> bool:
+    return os.getenv("REQUIRE_ADMIN_2FA", "false").strip().lower() in ("1", "true", "yes", "on")
+
+
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if user["role"] != "admin":
         raise HTTPException(403, "Réservé aux administrateurs.")
+    if is_admin_2fa_required() and not user.get("totp_enabled"):
+        raise HTTPException(403, "L'authentification 2FA (TOTP) est obligatoire pour les administrateurs.")
     return user
+
+
+async def log_audit_event(
+    db,
+    actor_id: int | None,
+    actor_username: str,
+    action: str,
+    target_type: str = "",
+    target_id: str | int = "",
+    details: str = "",
+    ip_address: str = "",
+) -> None:
+    try:
+        await db.execute(
+            """
+            INSERT INTO audit_logs (actor_id, actor_username, action, target_type, target_id, details, ip_address)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                actor_id,
+                (actor_username or "system")[:64],
+                action[:80],
+                target_type[:40],
+                str(target_id)[:64],
+                details[:300],
+                ip_address[:64],
+            ),
+        )
+    except Exception:
+        pass
 
 
 def parse_vip_ids(raw: str | None) -> list[int]:

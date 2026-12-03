@@ -22,6 +22,7 @@ from ..services.common import (
     _process_avatar_bytes,
     check_rate_limit,
     format_avatar_url,
+    log_audit_event,
     parse_vip_ids,
     set_auth_cookie,
 )
@@ -140,6 +141,7 @@ async def register(payload: AuthPayload, request: Request, response: Response):
                     (ch["id"], user_id),
                 )
 
+        await log_audit_event(db, user_id, username, "auth.register", "user", user_id, f"Création de compte ({role})", client_ip)
         await db.commit()
         token = create_token(user_id, username, role)
         set_auth_cookie(response, token)
@@ -203,6 +205,8 @@ async def login(payload: AuthPayload, request: Request, response: Response):
             if not valid_totp:
                 raise HTTPException(401, "Code 2FA ou code de secours invalide.")
 
+        await log_audit_event(db, user["id"], user["username"], "auth.login", "user", user["id"], "Connexion locale", client_ip)
+        await db.commit()
         token = create_token(user["id"], user["username"], user["role"])
         set_auth_cookie(response, token)
         return {
@@ -600,6 +604,7 @@ async def delete_own_account(
             if int((await adm_cur.fetchone())["c"]) == 0:
                 raise HTTPException(400, "Impossible de supprimer le dernier administrateur de l'instance.")
 
+        await log_audit_event(db, None, user["username"], "user.self_deleted", "user", user["id"], "Suppression self-service du compte")
         old_avatar, stored_files = await _delete_user_account_db(db, user["id"])
     finally:
         await db.close()
