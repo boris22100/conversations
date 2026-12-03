@@ -936,3 +936,10 @@ def test_require_admin_2fa_policy(monkeypatch):
         r_setup = admin_client.post("/api/profile/2fa/setup")
         assert r_setup.status_code == 200
 
+def test_static_assets_cache_busting_matches_app_version():
+    with TestClient(app) as client:
+        ver = client.get("/healthz").json()["version"]
+        html = client.get("/").text
+        assert f"/static/styles.css?v={ver}" in html
+        assert f"/static/app.js?v={ver}" in html
+

@@ -2,6 +2,11 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.6.6] - 2026-12-03
+
+### Corrigé
+- **Cache-busting des assets statiques (`?v=0.6.6`) & tiroir mobile `hidden md:flex`** : invalidation immédiate du cache HTTP 24 h de `/static/styles.css` et `/static/app.js` lors des mises à jour, et masquage natif (`hidden`) du tiroir latéral sur mobile tant qu'il n'est pas ouvert via `☰`.
+
 ## [0.6.5] - 2026-12-03
 
 ### Corrigé
