@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="fr" data-theme="bowiz">
+<html lang="fr" data-theme="bowiz" class="h-full">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Conversations v0.6.6</title>
+  <title>Conversations v0.6.7</title>
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <meta name="theme-color" content="#0e161f" />
-  <link rel="stylesheet" href="/static/styles.css?v=0.6.6" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.6.7" />
 </head>
-<body class="h-screen overflow-hidden font-sans antialiased">
+<body class="h-full overflow-hidden font-sans antialiased">
 
   <!-- Écran Connexion / Inscription -->
   <main id="auth-view" class="hidden h-full flex items-center justify-center p-4">
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v0.6.6</span>
+            <span class="text-xs font-mono text-muted">v0.6.7</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -64,7 +64,7 @@
   </main>
 
   <!-- Interface Principale -->
-  <div id="app-view" class="hidden h-full h-dvh w-full flex p-1.5 sm:p-2.5 gap-2.5 bg-app overflow-hidden relative">
+  <div id="app-view" class="hidden fixed inset-0 flex p-1.5 sm:p-2.5 gap-2.5 bg-app overflow-hidden">
     <div role="region" aria-label="Accès rapide" class="sr-only focus-within:not-sr-only">
       <a href="#message-input" class="focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl btn-accent text-xs font-semibold shadow-lg">Aller directement à la discussion</a>
     </div>
@@ -79,7 +79,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5 truncate">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v0.6.6</span>
+            <span class="text-[11px] font-mono text-muted">v0.6.7</span>
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -518,6 +518,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=0.6.6"></script>
+  <script src="/static/app.js?v=0.6.7"></script>
 </body>
 </html>

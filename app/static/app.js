@@ -475,7 +475,7 @@ window.replyToMessage = (msgId, username, preview) => {
   $("reply-target-text").textContent = state.replyTo.content.replace(/\s+/g, " ").slice(0, 90);
   $("reply-banner").classList.remove("hidden");
   $("message-input").value = loadChannelDraft(channel.id);
-  $("message-input").focus();
+  if (window.innerWidth >= 768) $("message-input").focus();
 };
 
 function clearReplyTarget() {
