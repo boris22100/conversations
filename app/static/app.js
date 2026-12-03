@@ -2104,7 +2104,7 @@ function closeMobileSidebar(restoreFocus = false) {
   });
 })();
 
-// --- v0.8.0 : Sourdine par canal, Galerie média & Outbox offline ---
+// --- v0.8.1 : Sourdine par canal, Galerie média & Outbox offline ---
 function syncChannelMuteButton() {
   const btn = document.getElementById("btn-mute-channel");
   if (!btn || !state.currentChannel) return;

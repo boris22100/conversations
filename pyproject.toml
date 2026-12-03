@@ -1,6 +1,6 @@
 [project]
 name = "conversations"
-version = "0.8.0"
+version = "0.8.1"
 description = "Messagerie temps réel auto-hébergée, légère et souveraine (FastAPI + SQLite WAL + WebSockets)"
 readme = "README.md"
 requires-python = ">=3.12"

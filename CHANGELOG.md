@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.8.1] - 2026-12-03
+
+### Corrigé & Documentation
+- **Isolation des tests (`tests/conftest.py`)** : initialisation anticipée de `DATA_DIR` (répertoire temporaire) et `SECRET_KEY` avant tout import de `app.auth`, permettant d'exécuter chaque fichier de test isolément (`pytest tests/test_authz_matrix.py`) sans privilèges sur `/data`.
+- **Documentation (`README.md`)** : ajout des captures d'écran desktop et mobile (`docs/screenshots/`), de la matrice complète des 18 variables d'environnement et du guide de dépannage (*Troubleshooting*).
+
 ## [0.8.0] - 2026-12-03
 
 ### Ajouté & Qualité

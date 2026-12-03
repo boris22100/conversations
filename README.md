@@ -1,8 +1,14 @@
 # <img src="app/static/icon.svg" alt="Conversations" width="32" align="absmiddle" /> Conversations
 
-**Conversations** (`v0.8.0`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
+**Conversations** (`v0.8.1`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
 
-## Périmètre & Contrat technique (`v0.8.0` -> `1.0.0`)
+## Aperçu de l'interface
+
+| Bureau (`1280×800`) | Mobile (`390×844`) |
+| :---: | :---: |
+| ![Interface bureau Conversations](docs/screenshots/desktop-chat.png) | ![Interface mobile Conversations](docs/screenshots/mobile-chat.png) |
+
+## Périmètre & Contrat technique (`v0.8.1` -> `1.0.0`)
 
 - **Topologie supportée** : **mono-conteneur (`1 instance`)** avec volume persistant `/data` (`ConnectionManager` en mémoire, pas de scale-out horizontal).
 - **Compatibilité ascendante des données** : migrations SQLite automatiques via `PRAGMA user_version` (`v4`), validées en CI depuis les archives `v0.5.x` et `v0.6.x`.
@@ -22,7 +28,7 @@
 ```yaml
 services:
   conversations:
-    image: ghcr.io/boris22100/conversations:0.8.0
+    image: ghcr.io/boris22100/conversations:0.8.1
     container_name: conversations
     restart: unless-stopped
     ports:
@@ -63,20 +69,22 @@ services:
 | `OIDC_AUTO_PROVISION` | `true` | Création automatique d'un compte local au premier login OIDC. |
 | `OIDC_AUTO_LINK` | `false` | Liaison automatique par e-mail vérifié (désactivée par défaut). |
 
-## Mise à jour (`0.6.x -> 0.8.0`)
+## Mise à jour (`0.6.x -> 0.8.1`)
 
 ```bash
 cd /opt/conversations && mkdir -p backups
 docker compose stop && cp -a data/conversations.db "backups/conversations-$(date +%F-%H%M).db"
-docker compose pull && docker compose up -d && curl -s [http://127.0.0.1:8005/healthz](http://127.0.0.1:8005/healthz)
+docker compose pull && docker compose up -d && curl -s http://127.0.0.1:8005/healthz
 ```
 
-## Troubleshooting
+## Dépannage (Troubleshooting)
 
-- **`unable to open database file`** : exécuter `chown -R 1000:1000 /opt/conversations/data`.
-- **Retour au login après connexion** : vérifier HTTPS ou passer `COOKIE_SECURE=false` en local.
-- **Déconnexion WebSocket à 60 s** : porter `proxy_read_timeout` / timeout reverse proxy à `300s` minimum.
-- **Erreur OIDC `redirect_uri_mismatch`** : fixer `OIDC_REDIRECT_URI=https://votre-domaine/api/auth/oidc/callback`.
+| Symptôme | Cause probable | Solution |
+| :--- | :--- | :--- |
+| **`sqlite3.OperationalError: unable to open database file`** | Le volume `./data` appartient à `root` et non à `UID 1000` (`conv`). | Exécuter `chown -R 1000:1000 /opt/conversations/data` puis redémarrer. |
+| **Retour immédiat au login après connexion** | `COOKIE_SECURE=true` sur un accès HTTP direct sans TLS. | Passer derrière un reverse proxy HTTPS ou définir `COOKIE_SECURE=false` en local. |
+| **Erreur OIDC `redirect_uri_mismatch`** | L'URL reconstituée derrière le proxy diffère de celle déclarée chez l'IdP. | Fixer explicitement `OIDC_REDIRECT_URI=https://votre-domaine/api/auth/oidc/callback`. |
+| **Déconnexion WebSocket toutes les 60 s** | Timeout du reverse proxy trop court ou en-têtes `Upgrade` absents. | Porter `proxy_read_timeout` (Nginx) ou le timeout de transport (Traefik/Pangolin) à `300s` minimum. |
 
 ## Sécurité, Accessibilité & CI
 
