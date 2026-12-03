@@ -748,3 +748,23 @@ def test_retention_policy_and_sqlite_maintenance():
         assert r_maint.status_code == 200
         assert r_maint.json()["vacuumed"] is True
 
+def test_schema_migrations_versioned():
+    import asyncio
+    from app.database import SCHEMA_VERSION, get_db, init_db
+
+    async def _check():
+        await init_db()
+        db = await get_db()
+        try:
+            ver_cur = await db.execute("PRAGMA user_version;")
+            user_ver = int((await ver_cur.fetchone())[0])
+            mig_cur = await db.execute("SELECT version, description FROM schema_migrations ORDER BY version ASC")
+            rows = [dict(r) for r in await mig_cur.fetchall()]
+            return user_ver, rows
+        finally:
+            await db.close()
+
+    user_ver, rows = asyncio.run(_check())
+    assert user_ver == SCHEMA_VERSION
+    assert any(r["version"] == 1 for r in rows)
+

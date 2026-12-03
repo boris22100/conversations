@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.6.2] - 2026-12-03
+
+### Architecture & Sécurité
+- **Découpage modulaire en routeurs FastAPI (`app/api/`, `app/services/`)** : extraction des domaines (`auth`, `channels`, `messages`, `media`, `webhooks`, `admin`, `ws_router`), centralisation de `require_channel_access` et réduction de `app/main.py` à ~75 lignes.
+- **Migrations SQLite versionnées (`PRAGMA user_version` + `schema_migrations`)** : remplacement des migrations silencieuses par un registre versionné idempotent avec inspection explicite des colonnes (`PRAGMA table_info`).
+- **CSP stricte `script-src 'self'`** : suppression des 10 attributs `onclick` inline dans `app/static/app.js` au profit d'une délégation d'événements `data-action`, éliminant `'unsafe-inline'` de `script-src`.
+
 ## [0.6.1] - 2026-12-03
 
 ### Ajouté

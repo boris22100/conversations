@@ -1,0 +1,179 @@
+import asyncio
+import os
+from pathlib import Path
+import secrets
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from .. import database as db_mod
+from ..auth import get_current_user
+from ..push import get_vapid_public_key
+from ..services.common import (
+    MAX_STORAGE_BYTES,
+    MAX_STORAGE_MB,
+    MAX_UPLOAD_BYTES,
+    get_channel_access,
+    get_dir_size,
+    get_user_display,
+    require_channel_access,
+)
+from ..ws import manager
+
+router = APIRouter()
+
+
+class PushSubscriptionPayload(BaseModel):
+    endpoint: str
+    p256dh: str
+    auth: str
+
+
+class PushUnsubscribePayload(BaseModel):
+    endpoint: str
+
+
+@router.get("/sw.js")
+async def service_worker():
+    return FileResponse("app/static/sw.js", media_type="application/javascript")
+
+
+@router.get("/manifest.webmanifest")
+async def pwa_manifest():
+    return FileResponse("app/static/manifest.webmanifest", media_type="application/manifest+json")
+
+
+@router.get("/api/push/vapid-public-key")
+async def vapid_public_key(user: dict = Depends(get_current_user)):
+    return {"public_key": get_vapid_public_key()}
+
+
+@router.post("/api/push/subscribe")
+async def push_subscribe(payload: PushSubscriptionPayload, user: dict = Depends(get_current_user)):
+    db = await db_mod.get_db()
+    try:
+        await db.execute(
+            """
+            INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, p256dh=excluded.p256dh, auth=excluded.auth
+            """,
+            (user["id"], payload.endpoint, payload.p256dh, payload.auth),
+        )
+        await db.commit()
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
+@router.post("/api/push/unsubscribe")
+async def push_unsubscribe(payload: PushUnsubscribePayload, user: dict = Depends(get_current_user)):
+    db = await db_mod.get_db()
+    try:
+        await db.execute("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?", (payload.endpoint, user["id"]))
+        await db.commit()
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
+@router.get("/")
+async def index():
+    return FileResponse("app/static/index.html")
+
+
+@router.post("/api/channels/{channel_id}/upload")
+async def upload_file(
+    channel_id: int,
+    file: UploadFile = File(...),
+    content: str = Form(""),
+    is_voice: bool = Form(False),
+    access: dict = Depends(require_channel_access),
+):
+    user = access["user"]
+    ctype = access["ctype"]
+    members = access["members"]
+
+    chunks = bytearray()
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        chunks.extend(chunk)
+        if len(chunks) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, f"Fichier trop volumineux (max {MAX_UPLOAD_BYTES // (1024 * 1024)} Mo).")
+    data = bytes(chunks)
+    if not data:
+        raise HTTPException(400, "Fichier vide.")
+
+    used_bytes = await asyncio.to_thread(get_dir_size, db_mod.UPLOAD_DIR)
+    if used_bytes + len(data) > MAX_STORAGE_BYTES:
+        raise HTTPException(507, f"Quota de stockage atteint ({MAX_STORAGE_MB} Mo).")
+
+    orig_name = os.path.basename(file.filename or ("vocal.webm" if is_voice else "fichier"))
+    ext = os.path.splitext(orig_name)[1][:10]
+    stored_name = f"{secrets.token_hex(16)}{ext}"
+    dest_path = os.path.join(db_mod.UPLOAD_DIR, stored_name)
+    await asyncio.to_thread(Path(dest_path).write_bytes, data)
+
+    mime_type = file.content_type or "application/octet-stream"
+    msg_text = content.strip()
+
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute("INSERT INTO messages (channel_id, user_id, content) VALUES (?, ?, ?)", (channel_id, user["id"], msg_text))
+        msg_id = cur.lastrowid
+
+        att_cur = await db.execute(
+            "INSERT INTO attachments (message_id, filename, stored_name, mime_type, size, is_voice) VALUES (?, ?, ?, ?, ?, ?)",
+            (msg_id, orig_name, stored_name, mime_type, len(data), 1 if is_voice else 0),
+        )
+        att_id = att_cur.lastrowid
+        await db.commit()
+
+        cur = await db.execute("SELECT created_at FROM messages WHERE id = ?", (msg_id,))
+        created_at = (await cur.fetchone())["created_at"]
+        author = await get_user_display(db, user["id"])
+    finally:
+        await db.close()
+
+    message_obj = {
+        "id": msg_id,
+        "channel_id": channel_id,
+        "user_id": user["id"],
+        "username": author,
+        "is_webhook": False,
+        "content": msg_text,
+        "created_at": created_at,
+        "attachments": [{"id": att_id, "message_id": msg_id, "filename": orig_name, "mime_type": mime_type, "size": len(data), "is_voice": 1 if is_voice else 0}],
+        "reactions": {},
+    }
+    payload = {"type": "message", "message": message_obj}
+    if ctype == "public":
+        await manager.broadcast_all(payload)
+    else:
+        await manager.send_to_users(members, payload)
+    return message_obj
+
+
+@router.get("/api/files/{attachment_id}")
+async def download_file(attachment_id: int, user: dict = Depends(get_current_user)):
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute(
+            "SELECT a.filename, a.stored_name, a.mime_type, m.channel_id FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.id = ?",
+            (attachment_id,),
+        )
+        att = await cur.fetchone()
+        if not att:
+            raise HTTPException(404, "Fichier introuvable.")
+        allowed, _, _, _ = await get_channel_access(db, user["id"], att["channel_id"])
+        if not allowed:
+            raise HTTPException(403, "Accès refusé.")
+        path = os.path.join(db_mod.UPLOAD_DIR, att["stored_name"])
+        if not os.path.exists(path):
+            raise HTTPException(404, "Fichier absent du disque.")
+        return FileResponse(path, media_type=att["mime_type"], filename=att["filename"])
+    finally:
+        await db.close()
