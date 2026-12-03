@@ -6,9 +6,9 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
-MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
+COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
         1,
         "Colonnes profil, présence, VIP, édition, épingles, réponses, TOTP 2FA et avatars webhooks",
@@ -30,6 +30,43 @@ MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
             ("incoming_webhooks", "avatar", "avatar TEXT NOT NULL DEFAULT ''"),
             ("messages", "webhook_id", "webhook_id INTEGER REFERENCES incoming_webhooks(id) ON DELETE SET NULL"),
         ],
+    ),
+]
+
+SQL_MIGRATIONS: list[tuple[int, str, str]] = [
+    (
+        2,
+        "Tables sondages natifs (polls, poll_options, poll_votes)",
+        """
+        CREATE TABLE IF NOT EXISTS polls (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            message_id INTEGER UNIQUE NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+            created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            question TEXT NOT NULL,
+            multiple INTEGER NOT NULL DEFAULT 0,
+            closed INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_polls_channel ON polls(channel_id);
+
+        CREATE TABLE IF NOT EXISTS poll_options (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            poll_id INTEGER NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            label TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_poll_options_poll ON poll_options(poll_id, position ASC);
+
+        CREATE TABLE IF NOT EXISTS poll_votes (
+            poll_id INTEGER NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
+            option_id INTEGER NOT NULL REFERENCES poll_options(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            PRIMARY KEY (poll_id, option_id, user_id)
+        );
+        """,
     ),
 ]
 
@@ -71,14 +108,24 @@ async def _apply_migrations(db) -> None:
     app_cur = await db.execute("SELECT version FROM schema_migrations")
     applied_versions = {int(r["version"]) for r in await app_cur.fetchall()}
 
-    for version, description, columns in MIGRATIONS:
+    col_map = {v: (desc, cols) for v, desc, cols in COLUMN_MIGRATIONS}
+    sql_map = {v: (desc, script) for v, desc, script in SQL_MIGRATIONS}
+    all_versions = sorted(set(col_map.keys()) | set(sql_map.keys()))
+
+    for version in all_versions:
         if version <= current_version and version in applied_versions:
             continue
-        for table, col_name, col_def in columns:
-            await _ensure_column(db, table, col_name, col_def)
+        desc = ""
+        if version in col_map:
+            desc, columns = col_map[version]
+            for table, col_name, col_def in columns:
+                await _ensure_column(db, table, col_name, col_def)
+        if version in sql_map:
+            desc, script = sql_map[version]
+            await db.executescript(script)
         await db.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)",
-            (version, description),
+            (version, desc),
         )
         await db.execute(f"PRAGMA user_version = {int(version)};")
 
@@ -228,6 +275,35 @@ async def init_db():
                 p256dh TEXT NOT NULL,
                 auth TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS polls (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                message_id INTEGER UNIQUE NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                question TEXT NOT NULL,
+                multiple INTEGER NOT NULL DEFAULT 0,
+                closed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_polls_channel ON polls(channel_id);
+
+            CREATE TABLE IF NOT EXISTS poll_options (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                poll_id INTEGER NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                label TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_poll_options_poll ON poll_options(poll_id, position ASC);
+
+            CREATE TABLE IF NOT EXISTS poll_votes (
+                poll_id INTEGER NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
+                option_id INTEGER NOT NULL REFERENCES poll_options(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                PRIMARY KEY (poll_id, option_id, user_id)
             );
             """
         )

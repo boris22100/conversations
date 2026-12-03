@@ -768,3 +768,75 @@ def test_schema_migrations_versioned():
     assert user_ver == SCHEMA_VERSION
     assert any(r["version"] == 1 for r in rows)
 
+def test_polls_single_multiple_close_and_access_control():
+    with TestClient(app) as admin_client, TestClient(app) as member_client:
+        assert admin_client.post("/api/auth/login", json={"username": "admin", "password": "password123"}).status_code == 200
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+        assert member_client.post(
+            "/api/auth/register",
+            json={"username": "pollvoter", "password": "password123", "invite_code": inv},
+        ).status_code == 200
+
+        pub_id = admin_client.post("/api/channels", json={"name": "polls-pub", "type": "public", "member_ids": []}).json()["id"]
+        priv_id = admin_client.post("/api/channels", json={"name": "polls-priv", "type": "private", "member_ids": []}).json()["id"]
+
+        # 1. Sondage à choix unique
+        r_poll = admin_client.post(
+            f"/api/channels/{pub_id}/polls",
+            json={"question": "Quel créneau pour la maintenance ?", "options": ["21h00", "22h30", "Demain 07h00"], "multiple": False},
+        )
+        assert r_poll.status_code == 200
+        msg = r_poll.json()
+        poll = msg["poll"]
+        assert poll["question"] == "Quel créneau pour la maintenance ?"
+        assert poll["multiple"] is False
+        assert len(poll["options"]) == 3
+        opt0, opt1 = poll["options"][0]["id"], poll["options"][1]["id"]
+
+        # Vote sur opt0 puis changement vers opt1 -> remplace le premier vote
+        v1 = member_client.post(f"/api/polls/{poll['id']}/vote", json={"option_id": opt0})
+        assert v1.status_code == 200
+        assert v1.json()["poll"]["options"][0]["votes"] == 1
+
+        v2 = member_client.post(f"/api/polls/{poll['id']}/vote", json={"option_id": opt1})
+        assert v2.status_code == 200
+        opts_after = v2.json()["poll"]["options"]
+        assert opts_after[0]["votes"] == 0
+        assert opts_after[1]["votes"] == 1
+        assert v2.json()["poll"]["total_voters"] == 1
+
+        # Re-clic sur opt1 -> retire le vote
+        v3 = member_client.post(f"/api/polls/{poll['id']}/vote", json={"option_id": opt1})
+        assert v3.status_code == 200
+        assert v3.json()["poll"]["total_voters"] == 0
+
+        # Non-créateur non-admin ne peut pas clôturer -> 403
+        assert member_client.post(f"/api/polls/{poll['id']}/close").status_code == 403
+
+        # Clôture par le créateur -> 200, puis vote bloqué -> 400
+        r_close = admin_client.post(f"/api/polls/{poll['id']}/close")
+        assert r_close.status_code == 200
+        assert r_close.json()["poll"]["closed"] is True
+        assert member_client.post(f"/api/polls/{poll['id']}/vote", json={"option_id": opt0}).status_code == 400
+
+        # 2. Sondage à choix multiple + isolation canal privé
+        r_multi = admin_client.post(
+            f"/api/channels/{pub_id}/polls",
+            json={"question": "Quels services migrer ?", "options": ["Stalwart", "Nextcloud", "Mattermost"], "multiple": True},
+        )
+        assert r_multi.status_code == 200
+        mpoll = r_multi.json()["poll"]
+        m_opt0, m_opt1 = mpoll["options"][0]["id"], mpoll["options"][1]["id"]
+        assert member_client.post(f"/api/polls/{mpoll['id']}/vote", json={"option_id": m_opt0}).status_code == 200
+        mv2 = member_client.post(f"/api/polls/{mpoll['id']}/vote", json={"option_id": m_opt1}).json()["poll"]
+        assert mv2["options"][0]["votes"] == 1
+        assert mv2["options"][1]["votes"] == 1
+        assert mv2["total_voters"] == 1
+
+        # Sondage dans un canal privé inaccessible -> 403
+        priv_poll = admin_client.post(
+            f"/api/channels/{priv_id}/polls",
+            json={"question": "Secret ?", "options": ["Oui", "Non"], "multiple": False},
+        ).json()["poll"]
+        assert member_client.post(f"/api/polls/{priv_poll['id']}/vote", json={"option_id": priv_poll["options"][0]["id"]}).status_code == 403
+

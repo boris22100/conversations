@@ -474,6 +474,7 @@ window.replyToMessage = (msgId, username, preview) => {
   $("reply-target-author").textContent = username;
   $("reply-target-text").textContent = state.replyTo.content.replace(/\s+/g, " ").slice(0, 90);
   $("reply-banner").classList.remove("hidden");
+  $("message-input").value = loadChannelDraft(channel.id);
   $("message-input").focus();
 };
 
@@ -483,7 +484,42 @@ function clearReplyTarget() {
 }
 if ($("btn-cancel-reply")) $("btn-cancel-reply").onclick = clearReplyTarget;
 
+function getDraftStorageKey(channelId) {
+  return `conv_draft_${channelId}`;
+}
+
+function saveChannelDraft(channelId, value) {
+  if (!channelId) return;
+  try {
+    const key = getDraftStorageKey(channelId);
+    if (value && value.trim()) {
+      localStorage.setItem(key, value);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {}
+}
+
+function loadChannelDraft(channelId) {
+  if (!channelId) return "";
+  try {
+    return localStorage.getItem(getDraftStorageKey(channelId)) || "";
+  } catch {
+    return "";
+  }
+}
+
+function clearChannelDraft(channelId) {
+  if (!channelId) return;
+  try {
+    localStorage.removeItem(getDraftStorageKey(channelId));
+  } catch {}
+}
+
 async function selectChannel(channel) {
+  if (state.currentChannel && $("message-input")) {
+    saveChannelDraft(state.currentChannel.id, $("message-input").value);
+  }
   clearReplyTarget();
   state.currentChannel = channel;
   state.unread[channel.id] = 0;
@@ -510,14 +546,48 @@ function renderAttachments(attachments = []) {
     .map((a) => {
       const url = `/api/files/${a.id}`;
       if (a.is_voice || a.mime_type.startsWith("audio/")) {
-        return `<div class="inline-flex items-center gap-2 bg-input border border-theme rounded-2xl p-2"><span class="text-xs text-muted pl-1">🎙️</span><audio controls src="${url}" class="h-8 max-w-xs"></audio></div>`;
+        return `<div class="inline-flex items-center gap-2 bg-input border border-theme rounded-2xl p-2"><span class="text-xs text-muted pl-1">🎙️</span><audio controls src="${url}" class="h-8 max-w-xs"></audio><button type="button" data-action="toggle-audio-speed" aria-label="Vitesse de lecture vocale" title="Changer la vitesse de lecture (1x / 1.5x / 2x)" class="px-2 py-1 rounded-lg bg-elevated border border-theme text-[11px] font-mono font-semibold text-accent hover:opacity-85 shrink-0">1x</button></div>`;
       }
       if (a.mime_type.startsWith("image/")) {
-        return `<div><a href="${url}" target="_blank"><img src="${url}" alt="${escapeHtml(a.filename)}" class="max-h-64 rounded-2xl border border-theme shadow-sm" /></a></div>`;
+        return `<div><button type="button" data-action="open-lightbox" data-src="${url}" data-filename="${escapeHtml(a.filename)}" aria-label="Agrandir l'image ${escapeHtml(a.filename)}" class="group/img relative block text-left focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded-2xl"><img src="${url}" alt="${escapeHtml(a.filename)}" class="max-h-64 rounded-2xl border border-theme shadow-sm cursor-zoom-in transition group-hover/img:opacity-95" /></button></div>`;
       }
       return `<div><a href="${url}" download="${escapeHtml(a.filename)}" class="inline-flex items-center gap-2 bg-input hover:opacity-85 border border-theme rounded-xl px-3.5 py-2 text-xs text-accent"><span>📄 ${escapeHtml(a.filename)}</span><span class="text-muted">(${formatBytes(a.size)})</span></a></div>`;
     })
     .join("")}</div>`;
+}
+
+function renderPollHtml(poll) {
+  if (!poll) return "";
+  const totalVotes = (poll.options || []).reduce((acc, o) => acc + (Number(o.votes) || 0), 0);
+  const canClose = !poll.closed && (poll.created_by === state.me?.id || state.me?.role === "admin");
+  const modeLabel = poll.multiple ? "Choix multiple" : "Choix unique";
+  const optionsHtml = (poll.options || [])
+    .map((opt) => {
+      const voters = opt.voter_ids || [];
+      const voted = voters.includes(state.me?.id);
+      const count = Number(opt.votes) || 0;
+      const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+      return `<button type="button" data-action="vote-poll" data-poll-id="${poll.id}" data-option-id="${opt.id}" aria-pressed="${voted}" ${poll.closed ? "disabled" : ""} class="relative w-full text-left overflow-hidden rounded-xl border px-3 py-2 text-xs transition ${
+        voted ? "border-emerald-500/70 bg-emerald-500/10 font-medium" : "border-theme bg-surface/80 hover:opacity-90"
+      } ${poll.closed ? "cursor-default opacity-90" : ""}">
+        <div class="absolute inset-y-0 left-0 bg-emerald-500/15 pointer-events-none transition-all" style="width:${pct}%"></div>
+        <div class="relative flex items-center justify-between gap-2">
+          <span class="truncate">${voted ? "✓ " : ""}${escapeHtml(opt.label)}</span>
+          <span class="text-[11px] font-mono text-muted shrink-0">${count} (${pct}%)</span>
+        </div>
+      </button>`;
+    })
+    .join("");
+
+  return `<div class="mt-2 max-w-md bg-input border border-theme rounded-2xl p-3.5 space-y-2.5">
+    <div class="flex items-center justify-between gap-2 text-[11px] text-muted">
+      <span>📊 Sondage • ${modeLabel}${poll.closed ? " • Clôturé" : ""}</span>
+      ${canClose ? `<button type="button" data-action="close-poll" data-poll-id="${poll.id}" class="text-rose-400 hover:underline font-medium">Clôturer</button>` : ""}
+    </div>
+    <div class="text-sm font-semibold">${escapeHtml(poll.question)}</div>
+    <div class="space-y-1.5">${optionsHtml}</div>
+    <div class="text-[11px] text-muted">${poll.total_voters} participant${poll.total_voters > 1 ? "s" : ""}</div>
+  </div>`;
 }
 
 function renderReactionsHtml(msgId, reactions = {}) {
@@ -643,7 +713,8 @@ function buildMessageElement(msg) {
           ? `<div class="border-l-2 border-theme bg-input/50 rounded-r-xl px-2.5 py-1 my-1 text-xs italic text-muted">↩️ Message supprimé</div>`
           : `<button type="button" data-action="scroll-msg" data-target-id="${msg.reply_to.id}" data-reply-to-id="${msg.reply_to.id}" class="block w-full text-left border-l-2 border-emerald-500/70 bg-input/70 hover:opacity-85 rounded-r-xl px-2.5 py-1 my-1 text-xs truncate"><span class="font-semibold text-accent">↩️ ${escapeHtml(msg.reply_to.username)}</span> : <span class="text-muted">${escapeHtml((msg.reply_to.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 100))}</span></button>`
         : ""}
-      ${msg.content ? `<div class="msg-content text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</div>` : ""}
+      ${msg.content && !msg.poll ? `<div class="msg-content text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</div>` : ""}
+      <div class="poll-container">${msg.poll ? renderPollHtml(msg.poll) : ""}</div>
       ${renderAttachments(msg.attachments)}
       <div class="reactions-bar flex flex-wrap gap-1.5 mt-1.5">${renderReactionsHtml(msg.id, msg.reactions)}</div>
     </div>`;
@@ -827,6 +898,9 @@ function connectWS() {
     } else if (data.type === "reaction_update") {
       const el = document.querySelector(`#msg-${data.message_id} .reactions-bar`);
       if (el) el.innerHTML = renderReactionsHtml(data.message_id, data.reactions);
+    } else if (data.type === "poll_update") {
+      const el = document.querySelector(`#msg-${data.message_id} .poll-container`);
+      if (el) el.innerHTML = renderPollHtml(data.poll);
     } else if (data.type === "typing") {
       if (state.currentChannel?.id === data.channel_id && data.username !== (state.me.display_name || state.me.username)) {
         $("typing-indicator").textContent = `${data.username} est en train d'écrire...`;
@@ -851,6 +925,7 @@ $("message-form").onsubmit = (e) => {
   if (state.replyTo) payload.reply_to_id = state.replyTo.id;
   state.ws.send(JSON.stringify(payload));
   $("message-input").value = "";
+  clearChannelDraft(state.currentChannel.id);
   clearReplyTarget();
 };
 
@@ -862,7 +937,7 @@ async function uploadFile(file, isVoice = false) {
   form.append("is_voice", isVoice ? "true" : "false");
   try {
     await api(`/api/channels/${state.currentChannel.id}/upload`, { method: "POST", body: form });
-    if (!isVoice) $("message-input").value = "";
+    if (!isVoice) { $("message-input").value = ""; clearChannelDraft(state.currentChannel.id); }
   } catch (err) { alert(err.message); }
 }
 
@@ -1643,6 +1718,159 @@ document.addEventListener("click", (e) => {
     editMessage(Number(btn.dataset.msgId));
   } else if (action === "delete-msg") {
     deleteMessage(Number(btn.dataset.msgId));
+  } else if (action === "vote-poll") {
+    api(`/api/polls/${Number(btn.dataset.pollId)}/vote`, {
+      method: "POST",
+      body: JSON.stringify({ option_id: Number(btn.dataset.optionId) }),
+    }).catch((err) => alert(err.message));
+  } else if (action === "close-poll") {
+    if (!confirm("Clôturer ce sondage ? Les votes ne seront plus modifiables.")) return;
+    api(`/api/polls/${Number(btn.dataset.pollId)}/close`, { method: "POST" }).catch((err) => alert(err.message));
+  } else if (action === "toggle-audio-speed") {
+    const audio = btn.parentElement?.querySelector("audio");
+    if (!audio) return;
+    const speeds = [1, 1.5, 2];
+    const currentIdx = speeds.findIndex((s) => Math.abs((audio.playbackRate || 1) - s) < 0.05);
+    const next = speeds[(currentIdx + 1) % speeds.length];
+    audio.playbackRate = next;
+    btn.textContent = `${next}x`;
+  } else if (action === "open-lightbox") {
+    openLightbox(btn.dataset.src, btn.dataset.filename, btn);
   }
 });
+
+// --- Sondages, Lightbox clavier & persistance brouillons ---
+let _lightboxLastTrigger = null;
+
+function openLightbox(src, filename, triggerEl = null) {
+  const modal = document.getElementById("modal-lightbox");
+  const img = document.getElementById("lightbox-img");
+  const title = document.getElementById("lightbox-title");
+  const dl = document.getElementById("lightbox-download");
+  const closeBtn = document.getElementById("close-lightbox-modal");
+  if (!modal || !img) return;
+  _lightboxLastTrigger = triggerEl || document.activeElement;
+  img.src = src;
+  img.alt = filename || "Aperçu image";
+  if (title) title.textContent = filename || "Aperçu image";
+  if (dl) {
+    dl.href = src;
+    dl.setAttribute("download", filename || "image");
+  }
+  modal.classList.remove("hidden");
+  if (closeBtn) closeBtn.focus();
+}
+
+function closeLightbox() {
+  const modal = document.getElementById("modal-lightbox");
+  const img = document.getElementById("lightbox-img");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  if (img) img.src = "";
+  if (_lightboxLastTrigger && typeof _lightboxLastTrigger.focus === "function") {
+    _lightboxLastTrigger.focus();
+  }
+  _lightboxLastTrigger = null;
+}
+
+(function initDiscussionEnhancements() {
+  // Sauvegarde automatique du brouillon lors de la frappe
+  const msgInput = document.getElementById("message-input");
+  if (msgInput) {
+    msgInput.addEventListener("input", () => {
+      if (state.currentChannel) {
+        saveChannelDraft(state.currentChannel.id, msgInput.value);
+      }
+    });
+  }
+
+  // Fermeture Lightbox (bouton, clic fond, touche Échap)
+  const closeLb = document.getElementById("close-lightbox-modal");
+  const modalLb = document.getElementById("modal-lightbox");
+  if (closeLb) closeLb.onclick = closeLightbox;
+  if (modalLb) {
+    modalLb.addEventListener("click", (e) => {
+      if (e.target === modalLb) closeLightbox();
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeLightbox();
+      const pollModal = document.getElementById("modal-poll");
+      if (pollModal && !pollModal.classList.contains("hidden")) {
+        pollModal.classList.add("hidden");
+      }
+    }
+  });
+
+  // Modale création de sondage
+  const pollBtn = document.getElementById("btn-poll");
+  const pollModal = document.getElementById("modal-poll");
+  const closePollBtn = document.getElementById("close-poll-modal");
+  const addOptBtn = document.getElementById("btn-add-poll-option");
+  const optList = document.getElementById("poll-options-list");
+  const pollForm = document.getElementById("poll-form");
+
+  function renderPollOptionInputs(values = ["", ""]) {
+    if (!optList) return;
+    optList.innerHTML = values
+      .map(
+        (val, idx) => `<div class="flex items-center gap-2">
+          <label for="poll-opt-${idx}" class="sr-only">Option ${idx + 1}</label>
+          <input id="poll-opt-${idx}" type="text" maxlength="100" value="${escapeHtml(val)}" placeholder="Option ${idx + 1}" class="poll-opt-input flex-1 bg-input border border-theme rounded-xl px-3 py-1.5 text-xs" ${idx < 2 ? "required" : ""} />
+        </div>`
+      )
+      .join("");
+  }
+
+  if (pollBtn && pollModal) {
+    pollBtn.onclick = () => {
+      if (!state.currentChannel) return;
+      document.getElementById("poll-question").value = "";
+      document.getElementById("poll-multiple").checked = false;
+      const errEl = document.getElementById("poll-msg");
+      if (errEl) errEl.classList.add("hidden");
+      renderPollOptionInputs(["", ""]);
+      pollModal.classList.remove("hidden");
+      document.getElementById("poll-question").focus();
+    };
+  }
+  if (closePollBtn && pollModal) {
+    closePollBtn.onclick = () => pollModal.classList.add("hidden");
+  }
+  if (addOptBtn && optList) {
+    addOptBtn.onclick = () => {
+      const current = Array.from(optList.querySelectorAll(".poll-opt-input")).map((i) => i.value);
+      if (current.length >= 8) return;
+      current.push("");
+      renderPollOptionInputs(current);
+      const inputs = optList.querySelectorAll(".poll-opt-input");
+      inputs[inputs.length - 1]?.focus();
+    };
+  }
+  if (pollForm) {
+    pollForm.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!state.currentChannel) return;
+      const errEl = document.getElementById("poll-msg");
+      const question = document.getElementById("poll-question").value.trim();
+      const options = Array.from(optList.querySelectorAll(".poll-opt-input"))
+        .map((i) => i.value.trim())
+        .filter(Boolean);
+      const multiple = Boolean(document.getElementById("poll-multiple").checked);
+      try {
+        await api(`/api/channels/${state.currentChannel.id}/polls`, {
+          method: "POST",
+          body: JSON.stringify({ question, options, multiple }),
+        });
+        pollModal.classList.add("hidden");
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message;
+          errEl.classList.remove("hidden");
+        }
+      }
+    };
+  }
+})();
 

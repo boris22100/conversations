@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .api import admin, auth, channels, media, messages, webhooks, ws_router
+from .api import admin, auth, channels, media, messages, polls, webhooks, ws_router
 from .database import DB_PATH, UPLOAD_DIR, init_db
 from .icons import ensure_pwa_icons
 from .push import ensure_vapid_keys
@@ -41,7 +41,7 @@ async def lifespan(_: FastAPI):
             pass
 
 
-app = FastAPI(title="Conversations", version="0.6.2", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.6.3", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -66,6 +66,7 @@ app.include_router(media.router)
 app.include_router(auth.router)
 app.include_router(channels.router)
 app.include_router(messages.router)
+app.include_router(polls.router)
 app.include_router(webhooks.router)
 app.include_router(admin.router)
 app.include_router(ws_router.router)

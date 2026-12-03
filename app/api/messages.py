@@ -118,6 +118,10 @@ async def edit_message(message_id: int, payload: MessageEdit, user: dict = Depen
         if msg["webhook_name"] is not None or msg["user_id"] != user["id"]:
             raise HTTPException(403, "Tu ne peux modifier que tes propres messages.")
 
+        poll_cur = await db.execute("SELECT 1 FROM polls WHERE message_id = ?", (message_id,))
+        if await poll_cur.fetchone():
+            raise HTTPException(400, "Un sondage ne peut pas être modifié après publication.")
+
         allowed, ctype, members, _ = await get_channel_access(db, user["id"], msg["channel_id"])
         if not allowed:
             raise HTTPException(403, "Accès refusé.")
