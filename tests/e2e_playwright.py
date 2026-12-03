@@ -135,9 +135,29 @@ def main():
             page.wait_for_selector("#modal-channel:not(.hidden)")
             page.wait_for_timeout(150)
             assert_no_a11y_violations(axe, page, "Modale Nouveau canal (BoWiz)")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#modal-channel", state="hidden")
+
+            # 10. Responsive Mobile (390x844) : zéro débordement horizontal + tiroir latéral
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_timeout(200)
+            overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth")
+            assert not overflow, "Débordement horizontal détecté sur viewport mobile 390x844"
+            main_width = page.evaluate("document.getElementById('drop-zone').getBoundingClientRect().width")
+            assert main_width >= 350, f"Zone de discussion trop étroite sur mobile : {main_width}px"
+            assert_no_a11y_violations(axe, page, "Interface Mobile fermée (390x844)")
+
+            page.click("#btn-mobile-menu")
+            page.wait_for_timeout(250)
+            assert page.get_attribute("#btn-mobile-menu", "aria-expanded") == "true"
+            assert_no_a11y_violations(axe, page, "Interface Mobile tiroir ouvert (390x844)")
+
+            page.locator("#channels-list button").first.click()
+            page.wait_for_timeout(250)
+            assert page.get_attribute("#btn-mobile-menu", "aria-expanded") == "false"
 
             browser.close()
-        print("E2E Playwright & Audit Accessibilité complet (3 thèmes + 3 modales + clavier) : OK")
+        print("E2E Playwright & Audit Accessibilité complet (3 thèmes + 3 modales + clavier + mobile) : OK")
     finally:
         proc.terminate()
         proc.wait(timeout=5)
