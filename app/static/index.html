@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Conversations v0.6.8</title>
+  <title>Conversations v0.7.0</title>
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <meta name="theme-color" content="#0e161f" />
-  <link rel="stylesheet" href="/static/styles.css?v=0.6.8" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.7.0" />
 </head>
 <body class="h-full overflow-hidden font-sans antialiased">
 
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v0.6.8</span>
+            <span class="text-xs font-mono text-muted">v0.7.0</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -79,7 +79,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5 truncate">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v0.6.8</span>
+            <span class="text-[11px] font-mono text-muted">v0.7.0</span>
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -147,6 +147,8 @@
         </div>
 
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button type="button" id="btn-mute-channel" aria-label="Mettre ce canal en sourdine" aria-pressed="false" class="w-8 h-8 flex items-center justify-center rounded-full bg-input border border-theme text-xs hover:opacity-85 transition" title="Notifications du canal">🔔</button>
+          <button type="button" id="btn-media-gallery" aria-label="Ouvrir la galerie média du canal" class="w-8 h-8 flex items-center justify-center rounded-full bg-input border border-theme text-xs hover:opacity-85 transition" title="Médias & fichiers du canal">🖼️</button>
           <button id="btn-jitsi" aria-label="Lancer une visio Jitsi" class="px-2.5 sm:px-3 py-1.5 btn-accent rounded-full text-xs font-medium transition shadow-sm" title="Lancer une visio Jitsi">
             <span>📹</span><span class="hidden sm:inline ml-1">Visio</span>
           </button>
@@ -180,6 +182,11 @@
             <button type="button" id="btn-voice-cancel" class="px-3 py-1 bg-elevated rounded-full">Annuler</button>
             <button type="button" id="btn-voice-send" class="px-3 py-1 btn-accent rounded-full font-medium">Envoyer</button>
           </div>
+        </div>
+
+        <div id="outbox-banner" role="status" aria-live="polite" class="hidden mb-2 flex items-center justify-between gap-2 bg-amber-500/15 border border-amber-500/40 rounded-xl px-3 py-1.5 text-xs">
+          <span id="outbox-status-text" class="text-amber-400 font-medium"></span>
+          <button type="button" id="btn-clear-outbox" class="text-[11px] text-muted hover:text-rose-400 underline">Vider</button>
         </div>
 
         <div id="reply-banner" class="hidden mb-2 flex items-center justify-between gap-2 bg-input border-l-4 border-emerald-500 rounded-r-xl px-3 py-1.5 text-xs">
@@ -518,6 +525,24 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=0.6.8"></script>
+
+  <!-- Modal Galerie Média du canal -->
+  <div id="modal-media-gallery" role="dialog" aria-modal="true" aria-labelledby="modal-media-title" class="hidden fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="bg-surface border border-theme rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col p-5 shadow-2xl">
+      <div class="flex items-center justify-between gap-2 pb-3 border-b border-theme">
+        <h2 id="modal-media-title" class="font-semibold text-sm">Galerie média du canal</h2>
+        <button type="button" id="close-media-modal" aria-label="Fermer la galerie média" class="w-7 h-7 flex items-center justify-center rounded-lg item-hover text-muted">✕</button>
+      </div>
+      <div class="flex flex-wrap gap-1.5 py-3 border-b border-theme text-xs">
+        <button type="button" data-media-kind="all" class="media-kind-btn px-3 py-1 rounded-full item-active font-medium">Tout</button>
+        <button type="button" data-media-kind="images" class="media-kind-btn px-3 py-1 rounded-full bg-input text-muted">Images</button>
+        <button type="button" data-media-kind="files" class="media-kind-btn px-3 py-1 rounded-full bg-input text-muted">Fichiers</button>
+        <button type="button" data-media-kind="voice" class="media-kind-btn px-3 py-1 rounded-full bg-input text-muted">Vocaux</button>
+      </div>
+      <div id="media-gallery-grid" class="flex-1 overflow-y-auto pt-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=0.7.0"></script>
 </body>
 </html>

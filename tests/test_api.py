@@ -943,3 +943,64 @@ def test_static_assets_cache_busting_matches_app_version():
         assert f"/static/styles.css?v={ver}" in html
         assert f"/static/app.js?v={ver}" in html
 
+def test_v070_channel_mute_media_gallery_pin_role_and_author_search(monkeypatch, tmp_path):
+    import asyncio
+    import app.database as db_mod
+    import app.push as push_mod
+
+    monkeypatch.setattr(db_mod, "DB_PATH", str(tmp_path / "v070.db"))
+    monkeypatch.setattr(db_mod, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(db_mod, "AVATAR_DIR", str(tmp_path / "avatars"))
+
+    with TestClient(app) as client:
+        assert client.post("/api/auth/register", json={"username": "admin_v07", "password": "password123"}).status_code == 200
+        inv = client.post("/api/invites", json={"max_uses": 2, "expires_hours": 24}).json()["code"]
+        client.post("/api/auth/logout")
+
+        assert client.post("/api/auth/register", json={"username": "alice_v07", "password": "password123", "invite_code": inv}).status_code == 200
+        chans = client.get("/api/channels").json()
+        gen_id = chans[0]["id"]
+
+        assert client.post(
+            "/api/push/subscribe",
+            json={"endpoint": "https://push.example/alice", "p256dh": "key1", "auth": "auth1"},
+        ).status_code == 200
+        mute_res = client.post(f"/api/channels/{gen_id}/mute", json={"muted": True})
+        assert mute_res.status_code == 200
+        assert mute_res.json()["muted"] is True
+        assert client.get("/api/channels").json()[0]["muted"] == 1
+
+        sent_pushes = []
+        monkeypatch.setattr(push_mod, "_send_single_push", lambda sub, payload, priv: sent_pushes.append(payload) or True)
+        asyncio.run(push_mod.dispatch_web_push(gen_id, "public", [], 1, "admin_v07", "Message normal sans mention", "général"))
+        assert len(sent_pushes) == 0
+        asyncio.run(push_mod.dispatch_web_push(gen_id, "public", [], 1, "admin_v07", "Salut @alice_v07 urgente", "général"))
+        assert len(sent_pushes) == 1
+
+        up = client.post(
+            f"/api/channels/{gen_id}/upload",
+            files={"file": ("rapport.pdf", b"%PDF-1.4 test", "application/pdf")},
+            data={"content": "Document projet Alpha", "is_voice": "false"},
+        )
+        assert up.status_code == 200
+        gal_all = client.get(f"/api/channels/{gen_id}/media?kind=all").json()
+        assert len(gal_all) == 1
+        assert gal_all[0]["filename"] == "rapport.pdf"
+        assert len(client.get(f"/api/channels/{gen_id}/media?kind=images").json()) == 0
+        assert len(client.get(f"/api/channels/{gen_id}/media?kind=files").json()) == 1
+
+        s_alice = client.get("/api/search", params={"q": "Alpha", "author": "alice_v07"}).json()
+        assert len(s_alice) == 1
+        s_other = client.get("/api/search", params={"q": "Alpha", "author": "admin_v07"}).json()
+        assert len(s_other) == 0
+
+        msg_id = up.json()["id"]
+        monkeypatch.setenv("PIN_ROLE", "admin")
+        assert client.post(f"/api/messages/{msg_id}/pin").status_code == 403
+        client.post("/api/auth/logout")
+
+        assert client.post("/api/auth/login", json={"username": "admin_v07", "password": "password123"}).status_code == 200
+        pin_ok = client.post(f"/api/messages/{msg_id}/pin")
+        assert pin_ok.status_code == 200
+        assert pin_ok.json()["pinned"] is True
+

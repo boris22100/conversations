@@ -40,6 +40,7 @@ const state = {
   replyTo: null,
   searchOffset: 0,
   searchScope: "all",
+  searchAuthor: "",
   loadingMore: false,
   unread: {},
   ws: null,
@@ -369,8 +370,8 @@ function renderSidebar() {
         <button class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm border border-transparent transition ${
           active ? "item-active font-medium" : "text-muted item-hover"
         }">
-          <span class="truncate"><span class="opacity-60 mr-2">${c.type === "private" ? "🔒" : "#"}</span>${escapeHtml(c.name)}</span>
-          ${unread ? `<span class="btn-accent text-[11px] px-2 py-0.2 rounded-full font-semibold">${unread}</span>` : ""}
+          <span class="truncate"><span class="opacity-60 mr-2">${c.type === "private" ? "🔒" : "#"}</span>${escapeHtml(c.name)}${c.muted ? ' <span aria-label="En sourdine" title="Canal en sourdine">🔕</span>' : ""}</span>
+          ${unread ? `<span class="${c.muted ? "bg-elevated text-muted" : "btn-accent"} text-[11px] px-2 py-0.2 rounded-full font-semibold">${unread}</span>` : ""}
         </button>`;
       li.querySelector("button").onclick = () => selectChannel(c);
       chanList.appendChild(li);
@@ -819,6 +820,7 @@ function connectWS() {
     const isReconnect = state.wsConnectedOnce;
     state.wsConnectedOnce = true;
     await syncMissedMessages();
+    flushOfflineOutbox();
     if (isReconnect && state.currentChannel) {
       loadPinnedMessages(state.currentChannel.id).catch(() => {});
     }
@@ -919,14 +921,70 @@ function connectWS() {
 // --- Jitsi, Export & Suppression Canal ---
 $("btn-jitsi").onclick = async () => { if (!state.currentChannel) return; const res = await api(`/api/channels/${state.currentChannel.id}/jitsi`, { method: "POST" }); window.open(res.url, "_blank", "noopener"); };
 
-// --- Envoi texte, fichiers & Vocaux ---
+// --- File d'attente hors-ligne (Outbox) & Envoi ---
+const OUTBOX_STORAGE_KEY = "conv_offline_outbox_v1";
+
+function readOutbox() {
+  try {
+    const raw = localStorage.getItem(OUTBOX_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeOutbox(items) {
+  try {
+    localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(items.slice(0, 50)));
+  } catch {}
+  renderOutboxBanner();
+}
+
+function renderOutboxBanner() {
+  const banner = $("outbox-banner");
+  const label = $("outbox-status-text");
+  if (!banner || !label) return;
+  const items = readOutbox();
+  if (!items.length) {
+    banner.classList.add("hidden");
+    return;
+  }
+  banner.classList.remove("hidden");
+  label.textContent = `⏳ ${items.length} message${items.length > 1 ? "s" : ""} en file d'attente hors-ligne (envoi automatique à la reconnexion)`;
+}
+
+function flushOfflineOutbox() {
+  if (state.ws?.readyState !== WebSocket.OPEN) return;
+  const items = readOutbox();
+  if (!items.length) return;
+  const remaining = [];
+  for (const item of items) {
+    try {
+      const payload = { type: "message", channel_id: item.channel_id, content: item.content };
+      if (item.reply_to_id) payload.reply_to_id = item.reply_to_id;
+      state.ws.send(JSON.stringify(payload));
+    } catch {
+      remaining.push(item);
+    }
+  }
+  writeOutbox(remaining);
+}
+
 $("message-form").onsubmit = (e) => {
   e.preventDefault();
   const content = $("message-input").value.trim();
-  if (!content || !state.currentChannel || state.ws?.readyState !== WebSocket.OPEN) return;
+  if (!content || !state.currentChannel) return;
   const payload = { type: "message", channel_id: state.currentChannel.id, content };
   if (state.replyTo) payload.reply_to_id = state.replyTo.id;
-  state.ws.send(JSON.stringify(payload));
+
+  if (state.ws?.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify(payload));
+  } else {
+    const queue = readOutbox();
+    queue.push({ ...payload, queued_at: Date.now() });
+    writeOutbox(queue);
+  }
   $("message-input").value = "";
   clearChannelDraft(state.currentChannel.id);
   clearReplyTarget();
@@ -993,6 +1051,18 @@ function initEmojiPicker() {
 $("btn-emoji").onclick = () => $("emoji-picker").classList.toggle("hidden");
 
 let searchTimer = null;
+function highlightSearchTerms(rawText, query) {
+  let html = escapeHtml(rawText || "");
+  const terms = String(query || "")
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/["'*\\^$.|+?()[\]{}]/g, ""))
+    .filter((t) => t.length >= 2);
+  if (!terms.length) return html;
+  const rx = new RegExp(`(${terms.join("|")})`, "gi");
+  return html.replace(rx, '<mark class="bg-emerald-500/30 text-inherit rounded px-0.5">$1</mark>');
+}
+
 async function runSearch(append = false) {
   const q = $("search-input").value.trim();
   const box = $("search-results");
@@ -1005,19 +1075,30 @@ async function runSearch(append = false) {
   if (state.searchScope === "current" && state.currentChannel) {
     params.set("channel_id", String(state.currentChannel.id));
   }
+  if (state.searchAuthor) {
+    params.set("author", state.searchAuthor);
+  }
   const res = await fetch(`/api/search?${params.toString()}`);
   const results = await res.json().catch(() => []);
   const hasMore = res.headers.get("X-Has-More") === "true";
 
+  const authorOpts = ['<option value="">Tous les auteurs</option>']
+    .concat(
+      state.users.map(
+        (u) => `<option value="${escapeHtml(u.username)}" ${state.searchAuthor === u.username ? "selected" : ""}>${escapeHtml(u.display_name || u.username)}</option>`
+      )
+    )
+    .join("");
+
   box.classList.remove("hidden");
   if (!append) {
     box.innerHTML = `
-      <div class="flex items-center justify-between gap-1 px-2 py-1 border-b border-theme text-[11px]">
-        <span class="text-muted">Périmètre :</span>
+      <div class="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1.5 border-b border-theme text-[11px]">
         <div class="flex gap-1">
           <button type="button" data-scope="all" class="search-scope-btn px-2 py-0.5 rounded-lg ${state.searchScope === "all" ? "item-active font-medium" : "text-muted"}">Tous</button>
           <button type="button" data-scope="current" class="search-scope-btn px-2 py-0.5 rounded-lg ${state.searchScope === "current" ? "item-active font-medium" : "text-muted"}">Ce canal</button>
         </div>
+        <select id="search-author-filter" aria-label="Filtrer par auteur" class="bg-input border border-theme rounded-lg px-2 py-0.5 text-[11px] max-w-[140px]">${authorOpts}</select>
       </div>
       <div id="search-items-list" class="space-y-1 pt-1"></div>`;
     box.querySelectorAll(".search-scope-btn").forEach((b) => {
@@ -1026,6 +1107,13 @@ async function runSearch(append = false) {
         runSearch(false);
       };
     });
+    const authSel = $("search-author-filter");
+    if (authSel) {
+      authSel.onchange = () => {
+        state.searchAuthor = authSel.value;
+        runSearch(false);
+      };
+    }
   }
 
   const list = $("search-items-list");
@@ -1040,7 +1128,7 @@ async function runSearch(append = false) {
   results.forEach((r) => {
     const btn = document.createElement("button");
     btn.className = "w-full text-left p-2.5 item-hover rounded-xl transition";
-    btn.innerHTML = `<div class="flex justify-between text-[11px] text-muted"><span class="font-medium text-accent">${escapeHtml(r.username)} • #${escapeHtml(r.channel_name)}</span><span>${new Date(r.created_at + "Z").toLocaleDateString("fr-FR")}</span></div><p class="text-xs truncate mt-0.5">${escapeHtml(r.content)}</p>`;
+    btn.innerHTML = `<div class="flex justify-between text-[11px] text-muted"><span class="font-medium text-accent">${escapeHtml(r.username)} • #${escapeHtml(r.channel_name)}</span><span>${new Date(r.created_at + "Z").toLocaleDateString("fr-FR")}</span></div><p class="text-xs truncate mt-0.5">${highlightSearchTerms(r.content, q)}</p>`;
     btn.onclick = async () => {
       const ch = state.channels.find((c) => c.id === r.channel_id);
       if (ch) await selectChannel(ch);
@@ -2015,3 +2103,103 @@ function closeMobileSidebar(restoreFocus = false) {
     }
   });
 })();
+
+// --- v0.7.0 : Sourdine par canal, Galerie média & Outbox offline ---
+function syncChannelMuteButton() {
+  const btn = document.getElementById("btn-mute-channel");
+  if (!btn || !state.currentChannel) return;
+  const muted = Boolean(state.currentChannel.muted);
+  btn.textContent = muted ? "🔕" : "🔔";
+  btn.setAttribute("aria-pressed", muted ? "true" : "false");
+  btn.title = muted ? "Canal en sourdine (cliquer pour réactiver)" : "Mettre ce canal en sourdine";
+}
+
+async function renderChannelMediaGallery(kind = "all") {
+  const grid = document.getElementById("media-gallery-grid");
+  if (!grid || !state.currentChannel) return;
+  document.querySelectorAll(".media-kind-btn").forEach((b) => {
+    const active = b.dataset.mediaKind === kind;
+    b.className = `media-kind-btn px-3 py-1 rounded-full ${active ? "item-active font-medium" : "bg-input text-muted"}`;
+  });
+  grid.innerHTML = `<p class="col-span-full text-xs text-muted py-4 text-center">Chargement des médias...</p>`;
+  try {
+    const items = await api(`/api/channels/${state.currentChannel.id}/media?kind=${encodeURIComponent(kind)}`);
+    if (!items.length) {
+      grid.innerHTML = `<p class="col-span-full text-xs text-muted py-6 text-center">Aucun média partagé dans ce canal.</p>`;
+      return;
+    }
+    grid.innerHTML = items
+      .map((item) => {
+        const url = `/api/files/${item.id}`;
+        const isImg = !item.is_voice && String(item.mime_type || "").startsWith("image/");
+        const preview = isImg
+          ? `<img src="${url}" alt="${escapeHtml(item.filename)}" loading="lazy" class="w-full h-28 object-cover rounded-xl border border-theme" />`
+          : `<div class="w-full h-28 rounded-xl bg-elevated border border-theme flex flex-col items-center justify-center p-2 text-center">
+              <span class="text-2xl mb-1">${item.is_voice ? "🎙️" : "📄"}</span>
+              <span class="text-[11px] font-medium truncate w-full">${escapeHtml(item.filename)}</span>
+            </div>`;
+        return `<div class="bg-input border border-theme rounded-2xl p-2 flex flex-col gap-1.5">
+          ${preview}
+          <div class="flex items-center justify-between gap-1 text-[10px] text-muted px-0.5">
+            <span class="truncate">${escapeHtml(item.username)} • ${formatBytes(item.size)}</span>
+            <a href="${url}" download="${escapeHtml(item.filename)}" class="text-accent font-semibold shrink-0 hover:underline">Téléch.</a>
+          </div>
+        </div>`;
+      })
+      .join("");
+  } catch (err) {
+    grid.innerHTML = `<p class="col-span-full text-xs text-rose-400">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+(function initV070Features() {
+  renderOutboxBanner();
+  const clearOutboxBtn = document.getElementById("btn-clear-outbox");
+  if (clearOutboxBtn) {
+    clearOutboxBtn.addEventListener("click", () => writeOutbox([]));
+  }
+
+  const muteBtn = document.getElementById("btn-mute-channel");
+  if (muteBtn) {
+    muteBtn.addEventListener("click", async () => {
+      if (!state.currentChannel) return;
+      const nextMuted = !Boolean(state.currentChannel.muted);
+      try {
+        await api(`/api/channels/${state.currentChannel.id}/mute`, {
+          method: "POST",
+          body: JSON.stringify({ muted: nextMuted }),
+        });
+        state.currentChannel.muted = nextMuted ? 1 : 0;
+        const found = state.channels.find((c) => c.id === state.currentChannel.id);
+        if (found) found.muted = nextMuted ? 1 : 0;
+        syncChannelMuteButton();
+        renderSidebar();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  }
+
+  const galleryBtn = document.getElementById("btn-media-gallery");
+  const galleryModal = document.getElementById("modal-media-gallery");
+  const closeGalleryBtn = document.getElementById("close-media-modal");
+  if (galleryBtn && galleryModal) {
+    galleryBtn.addEventListener("click", () => {
+      if (!state.currentChannel) return;
+      galleryModal.classList.remove("hidden");
+      renderChannelMediaGallery("all");
+    });
+  }
+  if (closeGalleryBtn && galleryModal) {
+    closeGalleryBtn.addEventListener("click", () => galleryModal.classList.add("hidden"));
+  }
+  document.querySelectorAll(".media-kind-btn").forEach((btn) => {
+    btn.addEventListener("click", () => renderChannelMediaGallery(btn.dataset.mediaKind || "all"));
+  });
+
+  const chanTitle = document.getElementById("current-channel-name");
+  if (chanTitle) {
+    new MutationObserver(() => syncChannelMuteButton()).observe(chanTitle, { childList: true, characterData: true, subtree: true });
+  }
+})();
+
