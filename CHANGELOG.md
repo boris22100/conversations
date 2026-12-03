@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.8.0] - 2026-12-03
+
+### Ajouté & Qualité
+- **Matrice d'autorisation paramétrée (`tests/test_authz_matrix.py`)** : validation automatisée de 30 routes critiques sur 4 profils (*Anonyme*, *Membre extérieur*, *Membre du canal*, *Administrateur*), soit 120 contrôles d'accès continus.
+- **Test CI de restauration et migration SQLite (`tests/test_migrations.py`)** : validation de montée de version `PRAGMA user_version` depuis une sauvegarde héritée `v0.5.0` vers le schéma courant `v4` avec reconstruction FTS5 et préservation des données.
+- **Packaging PEP 621 (`pyproject.toml`)** : centralisation des métadonnées projet et des règles `ruff` et `pytest`.
+
 ## [0.7.0] - 2026-12-03
 
 ### Ajouté
