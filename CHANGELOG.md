@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.6.1] - 2026-12-03
+
+### Ajouté
+- **Export RGPD personnel (`GET /api/profile/export`)** : génération d'une archive ZIP contenant profil, canaux accessibles, messages, messages directs, réactions et pièces jointes de l'utilisateur (sans fuite de canal tiers).
+- **Suppression de compte self-service (`POST /api/profile/delete`)** : effacement complet du compte, des messages et des fichiers associés après vérification du mot de passe (et du code 2FA TOTP si activé), avec protection du dernier administrateur.
+- **Rétention configurable (`RETENTION_DAYS`) & maintenance SQLite (`POST /api/admin/maintenance`)** : purge périodique des messages anciens, suppression des fichiers orphelins sur disque, optimisation FTS5 (`messages_fts`), `PRAGMA optimize`, checkpoint WAL et `VACUUM` admin.
+
 ## [0.6.0] - 2026-12-03
 
 ### Ajouté
