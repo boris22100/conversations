@@ -517,6 +517,9 @@ function clearChannelDraft(channelId) {
 }
 
 async function selectChannel(channel) {
+  if (typeof closeMobileSidebar === "function") {
+    closeMobileSidebar(false);
+  }
   if (state.currentChannel && $("message-input")) {
     saveChannelDraft(state.currentChannel.id, $("message-input").value);
   }
@@ -546,7 +549,7 @@ function renderAttachments(attachments = []) {
     .map((a) => {
       const url = `/api/files/${a.id}`;
       if (a.is_voice || a.mime_type.startsWith("audio/")) {
-        return `<div class="inline-flex items-center gap-2 bg-input border border-theme rounded-2xl p-2"><span class="text-xs text-muted pl-1">🎙️</span><audio controls src="${url}" class="h-8 max-w-xs"></audio><button type="button" data-action="toggle-audio-speed" aria-label="Vitesse de lecture vocale" title="Changer la vitesse de lecture (1x / 1.5x / 2x)" class="px-2 py-1 rounded-lg bg-elevated border border-theme text-[11px] font-mono font-semibold text-accent hover:opacity-85 shrink-0">1x</button></div>`;
+        return `<div class="inline-flex items-center gap-2 max-w-full bg-input border border-theme rounded-2xl p-2"><span class="text-xs text-muted pl-1 shrink-0">🎙️</span><audio controls src="${url}" class="h-8 min-w-0 max-w-[11rem] sm:max-w-xs"></audio><button type="button" data-action="toggle-audio-speed" aria-label="Vitesse de lecture vocale" title="Changer la vitesse de lecture (1x / 1.5x / 2x)" class="px-2 py-1 rounded-lg bg-elevated border border-theme text-[11px] font-mono font-semibold text-accent hover:opacity-85 shrink-0">1x</button></div>`;
       }
       if (a.mime_type.startsWith("image/")) {
         return `<div><button type="button" data-action="open-lightbox" data-src="${url}" data-filename="${escapeHtml(a.filename)}" aria-label="Agrandir l'image ${escapeHtml(a.filename)}" class="group/img relative block text-left focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded-2xl"><img src="${url}" alt="${escapeHtml(a.filename)}" class="max-h-64 rounded-2xl border border-theme shadow-sm cursor-zoom-in transition group-hover/img:opacity-95" /></button></div>`;
@@ -579,7 +582,7 @@ function renderPollHtml(poll) {
     })
     .join("");
 
-  return `<div class="mt-2 max-w-md bg-input border border-theme rounded-2xl p-3.5 space-y-2.5">
+  return `<div class="mt-2 w-full max-w-md bg-input border border-theme rounded-2xl p-3.5 space-y-2.5">
     <div class="flex items-center justify-between gap-2 text-[11px] text-muted">
       <span>📊 Sondage • ${modeLabel}${poll.closed ? " • Clôturé" : ""}</span>
       ${canClose ? `<button type="button" data-action="close-poll" data-poll-id="${poll.id}" class="text-rose-400 hover:underline font-medium">Clôturer</button>` : ""}
@@ -1948,6 +1951,71 @@ function closeLightbox() {
     tab.addEventListener("click", () => {
       renderAuditLogs();
     });
+  });
+})();
+
+// --- Navigation Mobile (Tiroir latéral off-canvas) ---
+function openMobileSidebar() {
+  const sidebar = document.getElementById("mobile-sidebar");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const menuBtn = document.getElementById("btn-mobile-menu");
+  const closeBtn = document.getElementById("btn-close-sidebar");
+  if (!sidebar) return;
+  sidebar.classList.remove("invisible", "-translate-x-[115%]");
+  sidebar.classList.add("visible", "translate-x-0");
+  if (backdrop) backdrop.classList.remove("hidden");
+  if (menuBtn) menuBtn.setAttribute("aria-expanded", "true");
+  if (closeBtn) closeBtn.focus();
+}
+
+function closeMobileSidebar(restoreFocus = false) {
+  const sidebar = document.getElementById("mobile-sidebar");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const menuBtn = document.getElementById("btn-mobile-menu");
+  if (!sidebar) return;
+  const wasOpen = sidebar.classList.contains("translate-x-0");
+  sidebar.classList.remove("visible", "translate-x-0");
+  sidebar.classList.add("invisible", "-translate-x-[115%]");
+  if (backdrop) backdrop.classList.add("hidden");
+  if (menuBtn) {
+    menuBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus && wasOpen && window.innerWidth < 768) {
+      menuBtn.focus();
+    }
+  }
+}
+
+(function initMobileNavigation() {
+  const menuBtn = document.getElementById("btn-mobile-menu");
+  const closeBtn = document.getElementById("btn-close-sidebar");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const sidebar = document.getElementById("mobile-sidebar");
+
+  if (menuBtn) menuBtn.addEventListener("click", openMobileSidebar);
+  if (closeBtn) closeBtn.addEventListener("click", () => closeMobileSidebar(true));
+  if (backdrop) backdrop.addEventListener("click", () => closeMobileSidebar(true));
+
+  if (sidebar) {
+    sidebar.addEventListener("click", (e) => {
+      if (e.target.closest("#channels-list button, #users-list button, #btn-new-channel, #btn-profile, #btn-admin")) {
+        closeMobileSidebar(false);
+      }
+    });
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeMobileSidebar(true);
+    }
+  });
+
+  window.addEventListener("resize", () => {
+    if (window.innerWidth >= 768) {
+      const backdropEl = document.getElementById("sidebar-backdrop");
+      const menuBtnEl = document.getElementById("btn-mobile-menu");
+      if (backdropEl) backdropEl.classList.add("hidden");
+      if (menuBtnEl) menuBtnEl.setAttribute("aria-expanded", "false");
+    }
   });
 })();
 

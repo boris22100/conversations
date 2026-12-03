@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Conversations v0.6.4</title>
+  <title>Conversations v0.6.5</title>
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v0.6.4</span>
+            <span class="text-xs font-mono text-muted">v0.6.5</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -64,21 +64,28 @@
   </main>
 
   <!-- Interface Principale -->
-  <div id="app-view" class="hidden h-full flex p-2.5 gap-2.5 bg-app">
+  <div id="app-view" class="hidden h-dvh flex p-1.5 sm:p-2.5 gap-2.5 bg-app overflow-hidden relative">
     <div role="region" aria-label="Accès rapide" class="sr-only focus-within:not-sr-only">
       <a href="#message-input" class="focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl btn-accent text-xs font-semibold shadow-lg">Aller directement à la discussion</a>
     </div>
-    <!-- Sidebar -->
-    <aside aria-label="Navigation des canaux et membres" class="w-64 bg-sidebar border border-theme rounded-2xl flex flex-col shrink-0 overflow-hidden shadow-lg">
-      <div class="h-14 px-3.5 border-b border-theme flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
+
+    <!-- Voile sombre mobile pour le tiroir latéral -->
+    <div id="sidebar-backdrop" class="hidden fixed inset-0 bg-black/60 backdrop-blur-xs z-30 md:hidden"></div>
+
+    <!-- Sidebar (tiroir mobile < md, colonne fixe >= md) -->
+    <aside id="mobile-sidebar" aria-label="Navigation des canaux et membres" class="fixed inset-y-1.5 left-1.5 z-40 w-72 max-w-[82vw] invisible -translate-x-[115%] transition-transform duration-200 ease-out md:static md:inset-auto md:w-64 md:max-w-none md:visible md:translate-x-0 md:transition-none bg-sidebar border border-theme rounded-2xl flex flex-col shrink-0 overflow-hidden shadow-2xl md:shadow-lg">
+      <div class="h-14 px-3.5 border-b border-theme flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
-          <div class="flex items-baseline gap-1.5">
+          <div class="flex items-baseline gap-1.5 truncate">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v0.6.4</span>
+            <span class="text-[11px] font-mono text-muted">v0.6.5</span>
           </div>
         </div>
-        <span id="ws-status" role="status" aria-label="Statut temps réel connecté" class="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Connecté"></span>
+        <div class="flex items-center gap-2 shrink-0">
+          <span id="ws-status" role="status" aria-label="Statut temps réel connecté" class="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Connecté"></span>
+          <button type="button" id="btn-close-sidebar" aria-label="Fermer le menu des canaux" class="md:hidden w-7 h-7 flex items-center justify-center rounded-lg item-hover text-muted hover:opacity-80 text-xs">✕</button>
+        </div>
       </div>
 
       <nav aria-label="Canaux et messages directs" class="flex-1 overflow-y-auto p-3 space-y-6">
@@ -132,36 +139,37 @@
 
     <!-- Zone de discussion -->
     <main id="drop-zone" class="flex-1 flex flex-col min-w-0 bg-surface border border-theme rounded-2xl overflow-hidden shadow-lg relative">
-      <header class="h-14 px-5 border-b border-theme flex items-center justify-between gap-3 shrink-0 bg-sidebar/40">
-        <div class="flex items-center gap-2 truncate">
-          <span id="current-channel-prefix" aria-hidden="true" class="text-accent font-bold text-lg">#</span>
+      <header class="h-14 px-3 sm:px-5 border-b border-theme flex items-center justify-between gap-2 sm:gap-3 shrink-0 bg-sidebar/40">
+        <div class="flex items-center gap-2 min-w-0">
+          <button type="button" id="btn-mobile-menu" aria-label="Ouvrir le menu des canaux" aria-controls="mobile-sidebar" aria-expanded="false" class="md:hidden w-8 h-8 flex items-center justify-center rounded-xl bg-input border border-theme text-sm shrink-0 hover:opacity-85 transition">☰</button>
+          <span id="current-channel-prefix" aria-hidden="true" class="text-accent font-bold text-lg shrink-0">#</span>
           <h1 id="current-channel-name" class="font-semibold truncate text-[15px]">Sélectionne un canal</h1>
         </div>
 
-        <div class="flex items-center gap-2">
-          <button id="btn-jitsi" class="px-3 py-1.5 btn-accent rounded-full text-xs font-medium transition shadow-sm" title="Lancer une visio Jitsi">
-            📹 Visio
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button id="btn-jitsi" aria-label="Lancer une visio Jitsi" class="px-2.5 sm:px-3 py-1.5 btn-accent rounded-full text-xs font-medium transition shadow-sm" title="Lancer une visio Jitsi">
+            <span>📹</span><span class="hidden sm:inline ml-1">Visio</span>
           </button>
 
-          <div class="relative w-52">
+          <div class="relative w-28 focus-within:w-40 sm:w-52 sm:focus-within:w-52 transition-all">
             <label for="search-input" class="sr-only">Rechercher dans les messages</label>
-            <input id="search-input" type="search" placeholder="Rechercher..." class="w-full bg-input border border-theme rounded-full px-3.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
-            <div id="search-results" role="region" aria-label="Résultats de recherche" class="hidden absolute right-0 mt-2 w-96 max-h-80 overflow-y-auto bg-surface border border-theme rounded-2xl shadow-2xl p-2 space-y-1 z-40"></div>
+            <input id="search-input" type="search" placeholder="Rechercher..." class="w-full bg-input border border-theme rounded-full px-3 sm:px-3.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
+            <div id="search-results" role="region" aria-label="Résultats de recherche" class="hidden absolute right-0 mt-2 w-[calc(100vw-1.5rem)] max-w-sm sm:w-96 sm:max-w-none max-h-80 overflow-y-auto bg-surface border border-theme rounded-2xl shadow-2xl p-2 space-y-1 z-40"></div>
           </div>
         </div>
       </header>
 
-      <div id="pinned-bar" role="region" aria-label="Messages épinglés" class="hidden border-b border-theme bg-sidebar/60 px-5 py-2 text-xs shrink-0"></div>
+      <div id="pinned-bar" role="region" aria-label="Messages épinglés" class="hidden border-b border-theme bg-sidebar/60 px-3 sm:px-5 py-2 text-xs shrink-0"></div>
 
-      <div id="messages-box" role="log" aria-live="polite" aria-label="Fil de discussion" class="flex-1 overflow-y-auto p-5 space-y-2.5"></div>
+      <div id="messages-box" role="log" aria-live="polite" aria-label="Fil de discussion" class="flex-1 overflow-y-auto p-3 sm:p-5 space-y-2.5"></div>
 
       <!-- Zone de saisie -->
-      <div class="px-5 pb-4 pt-1 shrink-0 relative">
+      <div class="px-2.5 sm:px-5 pb-2.5 sm:pb-4 pt-1 shrink-0 relative">
         <div id="typing-indicator" aria-live="polite" class="h-5 text-xs text-muted italic px-2"></div>
 
-        <div id="mention-picker" role="listbox" aria-label="Suggestions de mentions" class="hidden absolute bottom-18 left-5 w-72 max-h-56 overflow-y-auto bg-surface border border-theme rounded-2xl p-1.5 shadow-2xl z-30 space-y-0.5"></div>
+        <div id="mention-picker" role="listbox" aria-label="Suggestions de mentions" class="hidden absolute bottom-18 left-2.5 sm:left-5 w-72 max-w-[calc(100vw-1.25rem)] max-h-56 overflow-y-auto bg-surface border border-theme rounded-2xl p-1.5 shadow-2xl z-30 space-y-0.5"></div>
 
-        <div id="emoji-picker" role="dialog" aria-label="Sélecteur d'émoticônes" class="hidden absolute bottom-18 left-5 bg-surface border border-theme rounded-2xl p-3 shadow-2xl grid grid-cols-8 gap-1 z-30"></div>
+        <div id="emoji-picker" role="dialog" aria-label="Sélecteur d'émoticônes" class="hidden absolute bottom-18 left-2.5 sm:left-5 max-w-[calc(100vw-1.25rem)] bg-surface border border-theme rounded-2xl p-3 shadow-2xl grid grid-cols-8 gap-1 z-30"></div>
 
         <div id="voice-bar" role="status" class="hidden mb-2.5 flex items-center justify-between bg-rose-500/15 border border-rose-500/40 rounded-2xl px-4 py-2 text-xs">
           <div class="flex items-center gap-2">
@@ -179,16 +187,16 @@
           <button type="button" id="btn-cancel-reply" aria-label="Annuler la réponse" class="text-muted hover:text-rose-400 px-1.5">✕</button>
         </div>
 
-        <form id="message-form" class="flex items-center gap-2 bg-input border border-theme rounded-2xl p-1.5 pl-2.5 focus-within:ring-2 focus-within:ring-emerald-500/40 transition">
+        <form id="message-form" class="flex items-center gap-1 sm:gap-2 bg-input border border-theme rounded-2xl p-1 sm:p-1.5 pl-1.5 sm:pl-2.5 focus-within:ring-2 focus-within:ring-emerald-500/40 transition">
           <label for="file-input" class="sr-only">Choisir un fichier à envoyer</label>
           <input id="file-input" type="file" class="hidden" />
-          <button type="button" id="btn-attach" aria-label="Joindre un fichier" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Joindre un fichier">📎</button>
-          <button type="button" id="btn-emoji" aria-label="Insérer un emoji" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Insérer un emoji">😊</button>
-          <button type="button" id="btn-voice" aria-label="Enregistrer un message vocal" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Enregistrer un vocal">🎙️</button>
-          <button type="button" id="btn-poll" aria-label="Créer un sondage" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Créer un sondage">📊</button>
+          <button type="button" id="btn-attach" aria-label="Joindre un fichier" class="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center item-hover rounded-xl text-sm shrink-0 transition" title="Joindre un fichier">📎</button>
+          <button type="button" id="btn-emoji" aria-label="Insérer un emoji" class="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center item-hover rounded-xl text-sm shrink-0 transition" title="Insérer un emoji">😊</button>
+          <button type="button" id="btn-voice" aria-label="Enregistrer un message vocal" class="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center item-hover rounded-xl text-sm shrink-0 transition" title="Enregistrer un vocal">🎙️</button>
+          <button type="button" id="btn-poll" aria-label="Créer un sondage" class="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center item-hover rounded-xl text-sm shrink-0 transition" title="Créer un sondage">📊</button>
           <label for="message-input" class="sr-only">Message</label>
-          <input id="message-input" type="text" autocomplete="off" placeholder="Écrire un message (ou coller / déposer un fichier)..." class="flex-1 bg-transparent px-2 py-1.5 text-sm focus:outline-none" />
-          <button type="submit" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition">Envoyer</button>
+          <input id="message-input" type="text" autocomplete="off" placeholder="Écrire un message..." class="flex-1 min-w-0 bg-transparent px-1.5 sm:px-2 py-1.5 text-sm focus:outline-none" />
+          <button type="submit" class="btn-accent px-2.5 sm:px-4 py-2 rounded-xl text-xs font-semibold shrink-0 transition">Envoyer</button>
         </form>
       </div>
     </main>

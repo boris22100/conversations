@@ -2,6 +2,11 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.6.5] - 2026-12-03
+
+### Corrigé
+- **Affichage responsive mobile (`< 768px`)** : transformation de la barre latérale fixe en tiroir coulissant accessible (`#mobile-sidebar`, bouton `☰`, voile sombre, fermeture automatique au choix d'un canal/DM ou via `Échap`), permettant à la zone de discussion et à la barre d'envoi d'occuper toute la largeur sur smartphone sans débordement horizontal.
+
 ## [0.6.4] - 2026-12-03
 
 ### Ajouté
