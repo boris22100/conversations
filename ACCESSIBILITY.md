@@ -7,13 +7,13 @@
 ### Structure sémantique, mobile & ARIA
 - **Régions structurantes** : découpage par balises sémantiques (`<main>`, `<aside>`, `<nav>`, `<header>`, `<form>`) avec `aria-label` explicites et lien d'évitement (*skip link*) encapsulé dans un landmark ARIA vers la zone de discussion.
 - **Navigation mobile accessible (`< 768px`)** : bouton menu `☰` doté de `aria-controls="mobile-sidebar"` et `aria-expanded`, tiroir latéral masqué nativement (`hidden`) lorsqu'il est fermé afin d'éviter toute tabulation dans des éléments invisibles, fermeture au clavier par `Échap` ou au clic sur le voile sombre avec restauration du focus.
-- **État courant & contrôles interactifs** : `aria-current="page"` synchronisé sur le canal ou le fil DM actif ; `aria-pressed` sur les options de sondages temps réel ; contrôles dédiés pour la vitesse de lecture des notes vocales (`1x`, `1.5x`, `2x`).
+- **État courant & contrôles interactifs** : `aria-current="page"` synchronisé sur le canal ou le fil DM actif ; `aria-pressed` sur les options de sondages temps réel et sur le bouton de sourdine du canal (`#btn-mute-channel`) ; contrôles dédiés pour la vitesse de lecture des notes vocales (`1x`, `1.5x`, `2x`).
 - **Zones dynamiques (`aria-live`)** :
   - Fil de discussion (`role="log"`, `aria-live="polite"`).
   - Indicateur de frappe (`aria-live="polite"`).
-  - Statut WebSocket, enregistrement vocal et retours des modales Profil / Sondage (`role="status"`).
+  - Statut WebSocket, file d'attente hors-ligne (`#outbox-banner`), enregistrement vocal et retours des modales Profil / Sondage (`role="status"`).
   - Messages d'erreur d'authentification (`role="alert"`).
-- **Modales & Lightbox** : attributs `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, piégeage du focus clavier (*focus trap*) et restauration automatique du focus sur l'élément déclencheur à la fermeture (y compris pour la visionneuse d'images plein écran `#modal-lightbox` et la modale de création de sondage `#modal-poll`).
+- **Modales & Lightbox** : attributs `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, piégeage du focus clavier (*focus trap*) et restauration automatique du focus sur l'élément déclencheur à la fermeture (y compris pour la visionneuse d'images plein écran `#modal-lightbox`, la galerie média du canal `#modal-media-gallery` et la modale de création de sondage `#modal-poll`).
 - **Formulaires & médias** : association `<label for="...">`, `aria-hidden="true"` sur les icônes décoratives, `role="img"` / `aria-label` sur le QR code 2FA SVG.
 
 ### Navigation au clavier & préférences système
