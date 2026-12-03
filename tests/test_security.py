@@ -318,3 +318,95 @@ def test_strict_csp_without_unsafe_inline_script():
     assert "onclick=" not in js_code
     assert "onclick=" not in html_code
 
+def test_oidc_no_silent_username_takeover_and_header_only_metrics(monkeypatch, tmp_path):
+    import app.api.oidc as oidc_mod
+    import app.database as db_mod
+
+    monkeypatch.setattr(db_mod, "DB_PATH", str(tmp_path / "oidc_sec.db"))
+    monkeypatch.setenv("OIDC_ISSUER_URL", "https://sso.untrusted.example")
+    monkeypatch.setenv("OIDC_CLIENT_ID", "conv-client")
+    monkeypatch.setenv("OIDC_CLIENT_SECRET", "super-secret-oidc")
+    monkeypatch.setenv("METRICS_TOKEN", "header-only-prom-secret")
+    monkeypatch.delenv("OIDC_AUTO_LINK", raising=False)
+
+    async def fake_meta(issuer: str):
+        return {
+            "issuer": issuer,
+            "authorization_endpoint": f"{issuer}/oauth/authorize",
+            "token_endpoint": f"{issuer}/oauth/token",
+            "jwks_uri": f"{issuer}/oauth/jwks",
+        }
+
+    attacker_claims = {
+        "sub": "attacker-sub-001",
+        "preferred_username": "admin",
+        "email": "admin@untrusted.example",
+        "email_verified": True,
+        "nonce": "",
+    }
+
+    async def fake_exchange(meta, cfg, code, code_verifier, redirect_uri, expected_nonce):
+        claims = dict(attacker_claims)
+        claims["nonce"] = expected_nonce
+        return claims
+
+    monkeypatch.setattr(oidc_mod, "_fetch_oidc_metadata", fake_meta)
+    monkeypatch.setattr(oidc_mod, "_exchange_and_verify_oidc", fake_exchange)
+
+    from urllib.parse import parse_qs, urlparse
+
+    def do_oidc_callback(client):
+        init_res = client.get("/api/auth/oidc/login", follow_redirects=False)
+        state_token = parse_qs(urlparse(init_res.headers["location"]).query)["state"][0]
+        return client.get(
+            "/api/auth/oidc/callback",
+            params={"code": "code-xyz", "state": state_token},
+            follow_redirects=False,
+        )
+
+    with TestClient(app) as client:
+        # Création préalable du compte administrateur local "admin" sur base isolée
+        reg = client.post("/api/auth/register", json={"username": "admin", "password": "password123"})
+        assert reg.status_code == 200
+        client.post("/api/auth/logout")
+
+        # 1. /metrics rejette ?token=... en query string (401), accepte Bearer header (200)
+        assert client.get("/metrics?token=header-only-prom-secret").status_code == 401
+        assert client.get("/metrics", headers={"Authorization": "Bearer header-only-prom-secret"}).status_code == 200
+
+        # 2. Avec OIDC_AUTO_LINK=false (défaut) et OIDC_AUTO_PROVISION=false -> refus (pas de prise de contrôle du compte admin local)
+        monkeypatch.setenv("OIDC_AUTO_PROVISION", "false")
+        cb1 = do_oidc_callback(client)
+        assert cb1.status_code == 302
+        assert "oidc_error=provision_disabled" in cb1.headers["location"]
+        assert client.get("/api/auth/me").status_code == 401
+
+        # 3. Avec OIDC_AUTO_LINK=false et OIDC_AUTO_PROVISION=true -> crée un compte distinct (admin_2, role=member), jamais admin
+        monkeypatch.setenv("OIDC_AUTO_PROVISION", "true")
+        cb2 = do_oidc_callback(client)
+        assert cb2.status_code == 302
+        assert cb2.headers["location"] == "/"
+        me_sso = client.get("/api/auth/me").json()
+        assert me_sso["username"] != "admin"
+        assert me_sso["role"] == "member"
+        client.post("/api/auth/logout")
+
+        # 4. Liaison manuelle par l'administrateur + trace dans audit_logs
+        assert client.post("/api/auth/login", json={"username": "admin", "password": "password123"}).status_code == 200
+        me_admin = client.get("/api/auth/me").json()
+        link_res = client.post(
+            f"/api/admin/users/{me_admin['id']}/oidc",
+            json={"oidc_sub": "legit-admin-sub-777"},
+        )
+        assert link_res.status_code == 200
+        assert link_res.json()["oidc_linked"] is True
+
+        audit_actions = [e["action"] for e in client.get("/api/admin/audit-logs").json()]
+        assert "user.oidc_linked" in audit_actions
+        client.post("/api/auth/logout")
+
+        # Connexion OIDC avec le sub légitime -> récupère bien le compte admin lié
+        attacker_claims["sub"] = "legit-admin-sub-777"
+        cb3 = do_oidc_callback(client)
+        assert cb3.status_code == 302
+        assert client.get("/api/auth/me").json()["username"] == "admin"

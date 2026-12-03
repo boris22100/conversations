@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.6.8] - 2026-12-03
+
+### Sécurité
+- **Durcissement de la liaison de compte OIDC (`OIDC_AUTO_LINK=false` par défaut)** : suppression de la liaison automatique silencieuse par `username` (prévention de prise de contrôle de compte sur IdP multi-locataire), ajout de l'endpoint administrateur `POST /api/admin/users/{id}/oidc` pour la liaison explicite, exigence du claim `email_verified: true` si `OIDC_AUTO_LINK=true` est activé, et journalisation dédiée `auth.oidc_link`.
+- **Métriques `/metrics` via en-tête uniquement** : suppression du paramètre de requête `?token=` afin d'éviter toute exposition du `METRICS_TOKEN` dans les journaux d'accès des proxys inverses.
+- **Rétention du journal d'audit** : purge automatique des entrées `audit_logs` expirées lors de l'exécution de `RETENTION_DAYS`.
+
 ## [0.6.7] - 2026-12-03
 
 ### Corrigé

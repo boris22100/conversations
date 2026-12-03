@@ -22,14 +22,14 @@ async def healthcheck():
         jm = str((await jm_cur.fetchone())[0]).lower()
         return {
             "status": "ok",
-            "version": "0.6.7",
+            "version": "0.6.8",
             "db": "ok",
             "journal_mode": jm,
         }
     except Exception as exc:
         return JSONResponse(
             status_code=503,
-            content={"status": "degraded", "version": "0.6.7", "db": str(exc)},
+            content={"status": "degraded", "version": "0.6.8", "db": str(exc)},
         )
     finally:
         await db.close()
@@ -43,9 +43,7 @@ async def prometheus_metrics(request: Request):
     if configured_token:
         auth_header = request.headers.get("authorization", "")
         bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
-        query_tok = request.query_params.get("token", "").strip()
-        candidate = bearer or query_tok
-        if candidate and secrets.compare_digest(candidate, configured_token):
+        if bearer and secrets.compare_digest(bearer, configured_token):
             authorized = True
 
     if not authorized:
@@ -63,9 +61,9 @@ async def prometheus_metrics(request: Request):
                     authorized = True
 
     if not authorized:
-        raise HTTPException(401, "Accès aux métriques refusé (jeton METRICS_TOKEN ou session administrateur requis).")
+        raise HTTPException(401, "Accès aux métriques refusé (en-tête Authorization: Bearer METRICS_TOKEN ou session administrateur requis).")
 
-    body = await render_prometheus_metrics("0.6.7")
+    body = await render_prometheus_metrics("0.6.8")
     return Response(content=body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 

@@ -612,6 +612,10 @@ async def run_retention_and_maintenance(retention_days: int | None = None, vacuu
                 (cutoff_modifier,),
             )
             deleted_messages = max(0, cur.rowcount or 0)
+            await db.execute(
+                "DELETE FROM audit_logs WHERE created_at < datetime('now', ?)",
+                (cutoff_modifier,),
+            )
 
         u_cur = await db.execute("SELECT stored_name FROM attachments")
         valid_uploads = {os.path.basename(r["stored_name"]) for r in await u_cur.fetchall() if r["stored_name"]}
