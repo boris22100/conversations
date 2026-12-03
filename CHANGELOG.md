@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.5.5] - 2026-12-03
+
+### Performance & Fiabilité SQLite
+- **Durcissement des connexions SQLite (`app/database.py`)** : ajout de `timeout=5.0`, `PRAGMA busy_timeout=5000`, `synchronous=NORMAL`, `temp_store=MEMORY` et `cache_size=-8000` pour éliminer les erreurs `database is locked` en écriture concurrente.
+- **Mode WAL initialisé au démarrage** : déplacement de `PRAGMA journal_mode=WAL` et `wal_autocheckpoint=1000` dans `init_db()` au lieu de les réexécuter à chaque requête.
+
 ## [0.5.4] - 2026-12-03
 
 ### Ajouté

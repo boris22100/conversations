@@ -60,7 +60,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.5.4", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.5.5", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 

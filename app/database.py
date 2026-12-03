@@ -11,10 +11,13 @@ async def get_db():
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     os.makedirs(AVATAR_DIR, exist_ok=True)
-    db = await aiosqlite.connect(DB_PATH)
+    db = await aiosqlite.connect(DB_PATH, timeout=5.0)
     db.row_factory = aiosqlite.Row
-    await db.execute("PRAGMA journal_mode=WAL;")
+    await db.execute("PRAGMA busy_timeout=5000;")
     await db.execute("PRAGMA foreign_keys=ON;")
+    await db.execute("PRAGMA synchronous=NORMAL;")
+    await db.execute("PRAGMA temp_store=MEMORY;")
+    await db.execute("PRAGMA cache_size=-8000;")
     return db
 
 
@@ -28,6 +31,8 @@ async def _add_column_if_missing(db, table: str, column_def: str):
 async def init_db():
     db = await get_db()
     try:
+        await db.execute("PRAGMA journal_mode=WAL;")
+        await db.execute("PRAGMA wal_autocheckpoint=1000;")
         await db.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (

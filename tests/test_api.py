@@ -506,3 +506,28 @@ def test_incoming_webhook_custom_avatar_lifecycle():
         assert next(m for m in msgs_after if m["content"] == "Test icône")["avatar_url"] == ""
         assert client.get(avatar_url).status_code == 404
 
+def test_sqlite_pragmas_configured():
+    import asyncio
+    from app.database import get_db, init_db
+
+    async def _check():
+        await init_db()
+        db = await get_db()
+        try:
+            vals = {}
+            for pr in ("journal_mode", "busy_timeout", "foreign_keys", "synchronous", "temp_store", "cache_size"):
+                cur = await db.execute(f"PRAGMA {pr};")
+                row = await cur.fetchone()
+                vals[pr] = row[0]
+            return vals
+        finally:
+            await db.close()
+
+    vals = asyncio.run(_check())
+    assert str(vals["journal_mode"]).lower() == "wal"
+    assert int(vals["busy_timeout"]) == 5000
+    assert int(vals["foreign_keys"]) == 1
+    assert int(vals["synchronous"]) == 1
+    assert int(vals["temp_store"]) == 2
+    assert int(vals["cache_size"]) == -8000
+
