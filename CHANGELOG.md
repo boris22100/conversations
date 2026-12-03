@@ -2,6 +2,14 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.6.3] - 2026-12-03
+
+### Ajouté
+- **Sondages natifs temps réel (`POST /api/channels/{id}/polls`, `/api/polls/{id}/vote`, `/api/polls/{id}/close`)** : création de sondages à choix unique ou multiple (2 à 8 options), votes et clôture diffusés en direct via WebSocket (`poll_update`), migration SQLite versionnée `v2`.
+- **Visionneuse Lightbox clavier-friendly (`#modal-lightbox`)** : aperçu plein écran des images partagées avec téléchargement direct, fermeture `Échap` et restauration du focus.
+- **Vitesse de lecture des notes vocales (`1x` / `1.5x` / `2x`)** : contrôle rapide de cadence sur chaque lecteur audio sans script inline.
+- **Brouillons persistés par canal (`localStorage`)** : sauvegarde automatique du texte en cours de saisie par salon et nettoyage à l'envoi.
+
 ## [0.6.2] - 2026-12-03
 
 ### Architecture & Sécurité

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Conversations v0.6.2</title>
+  <title>Conversations v0.6.3</title>
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v0.6.2</span>
+            <span class="text-xs font-mono text-muted">v0.6.3</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -66,7 +66,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v0.6.2</span>
+            <span class="text-[11px] font-mono text-muted">v0.6.3</span>
           </div>
         </div>
         <span id="ws-status" role="status" aria-label="Statut temps réel connecté" class="w-2.5 h-2.5 rounded-full bg-emerald-500" title="Connecté"></span>
@@ -176,6 +176,7 @@
           <button type="button" id="btn-attach" aria-label="Joindre un fichier" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Joindre un fichier">📎</button>
           <button type="button" id="btn-emoji" aria-label="Insérer un emoji" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Insérer un emoji">😊</button>
           <button type="button" id="btn-voice" aria-label="Enregistrer un message vocal" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Enregistrer un vocal">🎙️</button>
+          <button type="button" id="btn-poll" aria-label="Créer un sondage" class="w-8 h-8 flex items-center justify-center item-hover rounded-xl text-sm transition" title="Créer un sondage">📊</button>
           <label for="message-input" class="sr-only">Message</label>
           <input id="message-input" type="text" autocomplete="off" placeholder="Écrire un message (ou coller / déposer un fichier)..." class="flex-1 bg-transparent px-2 py-1.5 text-sm focus:outline-none" />
           <button type="submit" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold transition">Envoyer</button>
@@ -445,6 +446,52 @@
           <div id="wh-out-list" class="space-y-2 text-sm"></div>
         </div>
       </div>
+    </div>
+  </div>
+
+
+  <!-- Modal Sondage -->
+  <div id="modal-poll" role="dialog" aria-modal="true" aria-labelledby="modal-poll-title" class="hidden fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="bg-surface border border-theme rounded-2xl w-full max-w-md p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-4">
+        <h2 id="modal-poll-title" class="font-semibold">Créer un sondage</h2>
+        <button type="button" id="close-poll-modal" aria-label="Fermer la fenêtre sondage" class="text-muted hover:opacity-80">✕</button>
+      </div>
+      <form id="poll-form" class="space-y-3.5">
+        <div>
+          <label for="poll-question" class="block text-xs text-muted mb-1">Question</label>
+          <input id="poll-question" type="text" required maxlength="200" placeholder="ex: On déploie ce soir ou demain matin ?" class="w-full bg-input border border-theme rounded-xl px-3.5 py-2 text-sm" />
+        </div>
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-muted">Options de réponse (2 à 8)</span>
+            <button type="button" id="btn-add-poll-option" class="text-xs text-accent hover:underline font-medium">+ Ajouter une option</button>
+          </div>
+          <div id="poll-options-list" class="space-y-2"></div>
+        </div>
+        <label class="flex items-center gap-2 text-xs text-muted cursor-pointer select-none">
+          <input id="poll-multiple" type="checkbox" class="rounded border-theme" />
+          <span>Autoriser plusieurs choix par participant</span>
+        </label>
+        <p id="poll-msg" role="status" aria-live="polite" class="text-xs text-rose-400 hidden"></p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="submit" class="px-4 py-2 text-xs btn-accent rounded-xl font-medium">Publier le sondage</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Visionneuse Lightbox Image -->
+  <div id="modal-lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-title" class="hidden fixed inset-0 bg-black/85 backdrop-blur-xs flex flex-col items-center justify-center p-4 z-50">
+    <div class="w-full max-w-4xl flex items-center justify-between gap-3 bg-surface/95 border border-theme rounded-2xl px-4 py-2.5 mb-3 shadow-xl">
+      <span id="lightbox-title" class="text-xs font-medium truncate">Aperçu image</span>
+      <div class="flex items-center gap-2 shrink-0">
+        <a id="lightbox-download" href="#" download class="px-3 py-1.5 bg-elevated hover:opacity-85 border border-theme rounded-xl text-xs font-medium">Télécharger</a>
+        <button type="button" id="close-lightbox-modal" aria-label="Fermer l'aperçu image" class="px-2.5 py-1.5 bg-input hover:bg-rose-500/20 hover:text-rose-400 border border-theme rounded-xl text-xs font-medium">✕</button>
+      </div>
+    </div>
+    <div class="flex-1 flex items-center justify-center min-h-0 w-full max-w-5xl">
+      <img id="lightbox-img" src="" alt="" class="max-h-[78vh] max-w-full object-contain rounded-2xl border border-theme shadow-2xl" />
     </div>
   </div>
 

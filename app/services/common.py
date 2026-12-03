@@ -182,6 +182,84 @@ async def get_user_display(db, user_id: int) -> str:
     return row["display_name"].strip() or row["username"]
 
 
+async def fetch_polls_map(db, message_ids: list[int]) -> dict[int, dict]:
+    if not message_ids:
+        return {}
+    ph = ",".join("?" * len(message_ids))
+    p_cur = await db.execute(
+        f"""
+        SELECT id, message_id, channel_id, created_by, question, multiple, closed
+        FROM polls
+        WHERE message_id IN ({ph})
+        """,
+        message_ids,
+    )
+    polls_rows = [dict(r) for r in await p_cur.fetchall()]
+    if not polls_rows:
+        return {}
+
+    poll_ids = [int(r["id"]) for r in polls_rows]
+    p_ph = ",".join("?" * len(poll_ids))
+
+    opt_cur = await db.execute(
+        f"""
+        SELECT id, poll_id, position, label
+        FROM poll_options
+        WHERE poll_id IN ({p_ph})
+        ORDER BY poll_id ASC, position ASC, id ASC
+        """,
+        poll_ids,
+    )
+    options_by_poll: dict[int, list[dict]] = {}
+    for o in await opt_cur.fetchall():
+        options_by_poll.setdefault(int(o["poll_id"]), []).append(dict(o))
+
+    vote_cur = await db.execute(
+        f"""
+        SELECT poll_id, option_id, user_id
+        FROM poll_votes
+        WHERE poll_id IN ({p_ph})
+        ORDER BY option_id ASC, user_id ASC
+        """,
+        poll_ids,
+    )
+    voters_by_opt: dict[int, list[int]] = {}
+    unique_voters_by_poll: dict[int, set[int]] = {}
+    for v in await vote_cur.fetchall():
+        pid = int(v["poll_id"])
+        oid = int(v["option_id"])
+        uid = int(v["user_id"])
+        voters_by_opt.setdefault(oid, []).append(uid)
+        unique_voters_by_poll.setdefault(pid, set()).add(uid)
+
+    result: dict[int, dict] = {}
+    for pr in polls_rows:
+        pid = int(pr["id"])
+        opts = []
+        for o in options_by_poll.get(pid, []):
+            oid = int(o["id"])
+            v_ids = voters_by_opt.get(oid, [])
+            opts.append({
+                "id": oid,
+                "position": int(o["position"]),
+                "label": o["label"],
+                "votes": len(v_ids),
+                "voter_ids": v_ids,
+            })
+        result[int(pr["message_id"])] = {
+            "id": pid,
+            "message_id": int(pr["message_id"]),
+            "channel_id": int(pr["channel_id"]),
+            "created_by": int(pr["created_by"]),
+            "question": pr["question"],
+            "multiple": bool(pr["multiple"]),
+            "closed": bool(pr["closed"]),
+            "total_voters": len(unique_voters_by_poll.get(pid, set())),
+            "options": opts,
+        }
+    return result
+
+
 async def enrich_messages(db, rows: list[dict]) -> list[dict]:
     if not rows:
         return rows
@@ -262,9 +340,12 @@ async def enrich_messages(db, rows: list[dict]) -> list[dict]:
         for wr in await wc_cur.fetchall():
             wh_name_avatar_map[(wr["channel_id"], wr["name"])] = format_avatar_url(wr["avatar"])
 
+    poll_map = await fetch_polls_map(db, msg_ids)
+
     for row in rows:
         row["attachments"] = att_map.get(row["id"], [])
         row["reactions"] = react_map.get(row["id"], {})
+        row["poll"] = poll_map.get(row["id"])
         if row.get("is_webhook"):
             wid = row.get("webhook_id")
             if wid:
