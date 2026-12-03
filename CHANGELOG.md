@@ -2,6 +2,15 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.6.0] - 2026-12-03
+
+### Ajouté
+- **Resynchronisation automatique après coupure WebSocket (`GET /api/sync`)** : récupération automatique des messages manqués lors de la reconnexion (`ws.onopen`), filtrage strict selon les droits d'accès aux canaux, déduplication DOM (`msg-<id>`) et mise à jour des compteurs de non-lus.
+- **Heartbeat WebSocket & éviction des connexions zombies** : échange applicatif `ping`/`pong` toutes les 25 s côté client et timeout de réception de 75 s côté serveur derrière reverse proxy.
+
+### Performance
+- **Debounce de `broadcast_presence` (`app/ws.py`)** : snapshot de présence immédiat à la connexion et regroupement des diffusions aux autres clients sur une fenêtre de `1,2 s` pour éviter les rafales $O(N^2)$.
+
 ## [0.5.5] - 2026-12-03
 
 ### Performance & Fiabilité SQLite
