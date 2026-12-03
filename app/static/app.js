@@ -19,6 +19,10 @@ const STATUS_META = {
 const AVATAR_COLORS = ["#0f766e", "#047857", "#15803d", "#0369a1", "#1d4ed8", "#4338ca", "#6d28d9", "#7e22ce", "#be123c", "#b45309"];
 
 const state = {
+  lastMessageId: 0,
+  wsConnectedOnce: false,
+  wsHeartbeatTimer: null,
+  wsLastPong: 0,
   me: null,
   initialized: true,
   authMode: "login",
@@ -645,32 +649,127 @@ function buildMessageElement(msg) {
   return div;
 }
 
+function trackMessageId(id) {
+  const num = Number(id) || 0;
+  if (num > (state.lastMessageId || 0)) {
+    state.lastMessageId = num;
+  }
+}
+
 function appendMessage(msg) {
+  trackMessageId(msg.id);
+  if (document.getElementById(`msg-${msg.id}`)) return;
   const box = $("messages-box");
   box.appendChild(buildMessageElement(msg));
   box.scrollTop = box.scrollHeight;
 }
 
-// --- WebSocket ---
+// --- WebSocket résilient (Heartbeat + Resync reconnexion) ---
+async function syncMissedMessages() {
+  try {
+    if (!state.lastMessageId) {
+      const initSync = await api("/api/sync?after_id=0");
+      trackMessageId(initSync.latest_id);
+      if (initSync.statuses) {
+        state.statuses = initSync.statuses;
+        renderSidebar();
+        renderMeFooter();
+      }
+      return;
+    }
+
+    let hasMore = true;
+    let pages = 0;
+    let sidebarDirty = false;
+    while (hasMore && pages < 5) {
+      pages += 1;
+      const syncData = await api(`/api/sync?after_id=${state.lastMessageId}&limit=200`);
+      if (syncData.statuses) {
+        state.statuses = syncData.statuses;
+        sidebarDirty = true;
+      }
+      const missed = syncData.messages || [];
+      for (const m of missed) {
+        const alreadyKnown = m.id <= state.lastMessageId || Boolean(document.getElementById(`msg-${m.id}`));
+        trackMessageId(m.id);
+        if (state.currentChannel?.id === m.channel_id) {
+          appendMessage(m);
+          if (m.user_id !== state.me.id) {
+            api(`/api/channels/${m.channel_id}/read`, {
+              method: "POST",
+              body: JSON.stringify({ last_read_msg_id: m.id }),
+            }).catch(() => {});
+          }
+        } else if (!alreadyKnown && m.user_id !== state.me.id) {
+          state.unread[m.channel_id] = (state.unread[m.channel_id] || 0) + 1;
+          sidebarDirty = true;
+        }
+      }
+      hasMore = Boolean(syncData.has_more) && missed.length > 0;
+    }
+    if (sidebarDirty) {
+      renderSidebar();
+      renderMeFooter();
+    }
+  } catch {
+    // Reprise silencieuse au prochain cycle si le réseau vacille encore
+  }
+}
+
 function connectWS() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   state.ws = ws;
 
-  ws.onopen = () => ($("ws-status").className = "w-2.5 h-2.5 rounded-full bg-emerald-500");
+  ws.onopen = async () => {
+    $("ws-status").className = "w-2.5 h-2.5 rounded-full bg-emerald-500";
+    state.wsLastPong = Date.now();
+    if (state.wsHeartbeatTimer) clearInterval(state.wsHeartbeatTimer);
+    state.wsHeartbeatTimer = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        clearInterval(state.wsHeartbeatTimer);
+        return;
+      }
+      if (Date.now() - state.wsLastPong > 65000) {
+        ws.close();
+        return;
+      }
+      try {
+        ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+      } catch {
+        ws.close();
+      }
+    }, 25000);
+
+    const isReconnect = state.wsConnectedOnce;
+    state.wsConnectedOnce = true;
+    await syncMissedMessages();
+    if (isReconnect && state.currentChannel) {
+      loadPinnedMessages(state.currentChannel.id).catch(() => {});
+    }
+  };
+
   ws.onclose = () => {
+    if (state.wsHeartbeatTimer) {
+      clearInterval(state.wsHeartbeatTimer);
+      state.wsHeartbeatTimer = null;
+    }
     $("ws-status").className = "w-2.5 h-2.5 rounded-full bg-amber-500";
     setTimeout(connectWS, 2000);
   };
 
   ws.onmessage = async (event) => {
+    state.wsLastPong = Date.now();
     const data = JSON.parse(event.data);
-    if (data.type === "presence") {
+    if (data.type === "pong") {
+      return;
+    } else if (data.type === "presence") {
       state.statuses = data.statuses || {};
       renderSidebar();
       renderMeFooter();
     } else if (data.type === "message") {
       const m = data.message;
+      trackMessageId(m.id);
       maybeNotify(m);
       if (state.currentChannel?.id === m.channel_id) {
         appendMessage(m);

@@ -60,7 +60,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Conversations", version="0.5.5", lifespan=lifespan)
+app = FastAPI(title="Conversations", version="0.6.0", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -1266,6 +1266,68 @@ async def get_or_create_dm(target_user_id: int, user: dict = Depends(get_current
         await db.close()
 
 
+@app.get("/api/sync")
+async def sync_messages(
+    after_id: int = 0,
+    limit: int = 100,
+    user: dict = Depends(get_current_user),
+):
+    if after_id < 0:
+        raise HTTPException(400, "Paramètre after_id invalide.")
+    clamped_limit = max(1, min(limit, 200))
+
+    db = await get_db()
+    try:
+        c_cur = await db.execute(
+            """
+            SELECT c.id FROM channels c
+            LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
+            WHERE c.type = 'public' OR cm.user_id IS NOT NULL
+            """,
+            (user["id"],),
+        )
+        accessible_ids = [int(r["id"]) for r in await c_cur.fetchall()]
+        if not accessible_ids:
+            return {"messages": [], "has_more": False, "latest_id": after_id, "statuses": manager.presence_map()}
+
+        c_ph = ",".join("?" * len(accessible_ids))
+        if after_id == 0:
+            max_cur = await db.execute(
+                f"SELECT COALESCE(MAX(id), 0) AS max_id FROM messages WHERE channel_id IN ({c_ph})",
+                accessible_ids,
+            )
+            latest_id = int((await max_cur.fetchone())["max_id"])
+            return {"messages": [], "has_more": False, "latest_id": latest_id, "statuses": manager.presence_map()}
+
+        cur = await db.execute(
+            f"""
+            SELECT m.id, m.channel_id, m.user_id,
+                   COALESCE(m.webhook_name, NULLIF(u.display_name, ''), u.username) as username,
+                   CASE WHEN m.webhook_name IS NOT NULL THEN 1 ELSE 0 END as is_webhook,
+                   m.content, m.edited_at, m.pinned, m.webhook_id, m.reply_to_id, m.created_at
+            FROM messages m
+            JOIN users u ON u.id = m.user_id
+            WHERE m.channel_id IN ({c_ph}) AND m.id > ?
+            ORDER BY m.id ASC
+            LIMIT ?
+            """,
+            (*accessible_ids, after_id, clamped_limit + 1),
+        )
+        raw_rows = [dict(r) for r in await cur.fetchall()]
+        has_more = len(raw_rows) > clamped_limit
+        raw_rows = raw_rows[:clamped_limit]
+        enriched = await enrich_messages(db, raw_rows)
+        latest_id = int(enriched[-1]["id"]) if enriched else after_id
+        return {
+            "messages": enriched,
+            "has_more": has_more,
+            "latest_id": latest_id,
+            "statuses": manager.presence_map(),
+        }
+    finally:
+        await db.close()
+
+
 # --- Messages & Modération ---
 @app.get("/api/channels/{channel_id}/messages")
 async def get_messages(
@@ -2064,8 +2126,18 @@ async def websocket_endpoint(ws: WebSocket):
     await manager.connect(user["id"], ws, pref_status)
     try:
         while True:
-            data = await ws.receive_json()
+            try:
+                data = await asyncio.wait_for(ws.receive_json(), timeout=75.0)
+            except asyncio.TimeoutError:
+                await ws.close(code=1001)
+                break
+            if not isinstance(data, dict):
+                continue
             msg_type = data.get("type")
+
+            if msg_type == "ping":
+                await ws.send_json({"type": "pong", "ts": data.get("ts")})
+                continue
 
             if msg_type == "activity":
                 await manager.set_auto_away(user["id"], bool(data.get("away")))
@@ -2171,5 +2243,7 @@ async def websocket_endpoint(ws: WebSocket):
                     await manager.broadcast_all(payload)
                 else:
                     await manager.send_to_users(members, payload)
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
         await manager.disconnect(user["id"], ws)

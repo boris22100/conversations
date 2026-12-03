@@ -531,3 +531,101 @@ def test_sqlite_pragmas_configured():
     assert int(vals["temp_store"]) == 2
     assert int(vals["cache_size"]) == -8000
 
+def test_ws_heartbeat_and_resync_missed_messages():
+    import app.main as main_mod
+    main_mod._RATE_BUCKETS.clear()
+    with TestClient(app) as admin_client, TestClient(app) as member_client:
+        assert admin_client.post("/api/auth/login", json={"username": "admin", "password": "password123"}).status_code == 200
+        inv = admin_client.post("/api/invites", json={"max_uses": 1, "expires_hours": 24}).json()["code"]
+        assert member_client.post(
+            "/api/auth/register",
+            json={"username": "syncuser", "password": "password123", "invite_code": inv},
+        ).status_code == 200
+
+        pub_id = admin_client.post("/api/channels", json={"name": "resync-pub", "type": "public", "member_ids": []}).json()["id"]
+        priv_id = admin_client.post("/api/channels", json={"name": "resync-priv", "type": "private", "member_ids": []}).json()["id"]
+
+        with admin_client.websocket_connect("/ws") as ws_admin:
+            ws_admin.receive_json()
+            ws_admin.send_json({"type": "message", "channel_id": pub_id, "content": "M1 avant coupure"})
+            ev1 = ws_admin.receive_json()
+            while ev1.get("type") != "message":
+                ev1 = ws_admin.receive_json()
+            m1_id = ev1["message"]["id"]
+
+            # Messages postés pendant que syncuser est déconnecté
+            ws_admin.send_json({"type": "message", "channel_id": pub_id, "content": "M2 manqué public"})
+            ev2 = ws_admin.receive_json()
+            while ev2.get("type") != "message":
+                ev2 = ws_admin.receive_json()
+            m2_id = ev2["message"]["id"]
+
+            ws_admin.send_json({"type": "message", "channel_id": priv_id, "content": "M3 secret privé"})
+            ev3 = ws_admin.receive_json()
+            while ev3.get("type") != "message":
+                assert ev3.get("type") != "error", f"Erreur WS inattendue: {ev3}"
+                ev3 = ws_admin.receive_json()
+
+        # Reconnexion de syncuser : heartbeat ping/pong + resync filtré par droits
+        with member_client.websocket_connect("/ws") as ws_member:
+            pres = ws_member.receive_json()
+            assert pres["type"] == "presence"
+
+            ws_member.send_json({"type": "ping", "ts": 987654})
+            pong = ws_member.receive_json()
+            assert pong == {"type": "pong", "ts": 987654}
+
+            r_sync = member_client.get("/api/sync", params={"after_id": m1_id})
+            assert r_sync.status_code == 200
+            body = r_sync.json()
+            contents = [m["content"] for m in body["messages"]]
+            assert "M2 manqué public" in contents
+            assert "M3 secret privé" not in contents
+            assert body["latest_id"] >= m2_id
+
+            # Appel suivant avec latest_id -> aucun doublon
+            r_empty = member_client.get("/api/sync", params={"after_id": body["latest_id"]})
+            assert r_empty.status_code == 200
+            assert r_empty.json()["messages"] == []
+
+
+def test_presence_broadcast_debounced():
+    import asyncio
+    from app.ws import ConnectionManager
+
+    class DummyWS:
+        def __init__(self):
+            self.accepted = False
+            self.sent = []
+
+        async def accept(self):
+            self.accepted = True
+
+        async def send_json(self, data):
+            self.sent.append(data)
+
+    async def _run():
+        cm = ConnectionManager(presence_debounce=0.08)
+        broadcast_calls = 0
+        orig_broadcast = cm.broadcast_presence
+
+        async def tracked_broadcast():
+            nonlocal broadcast_calls
+            broadcast_calls += 1
+            await orig_broadcast()
+
+        cm.broadcast_presence = tracked_broadcast
+
+        sockets = [DummyWS() for _ in range(5)]
+        for idx, sock in enumerate(sockets, start=1):
+            await cm.connect(idx, sock, "online")
+            await cm.set_auto_away(idx, True)
+
+        # Avant expiration de la fenêtre de debounce, aucun broadcast global n'a encore été déclenché
+        assert broadcast_calls == 0
+        await asyncio.sleep(0.14)
+        # Les 10 événements (5 connect + 5 auto_away) ont été regroupés en 1 seule diffusion
+        assert broadcast_calls == 1
+
+    asyncio.run(_run())
+
