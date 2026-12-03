@@ -303,3 +303,18 @@ def test_totp_anti_replay_and_hardened_backup_codes():
             json={"username": "totpreplay", "password": "password123", "totp_code": code_next},
         ).status_code == 401
 
+def test_strict_csp_without_unsafe_inline_script():
+    from pathlib import Path
+
+    with _make_client() as client:
+        res = client.get("/")
+        csp = res.headers.get("Content-Security-Policy", "")
+        assert "script-src 'self'" in csp
+        script_directive = next((d.strip() for d in csp.split(";") if d.strip().startswith("script-src")), "")
+        assert "'unsafe-inline'" not in script_directive
+
+    js_code = Path("app/static/app.js").read_text(encoding="utf-8")
+    html_code = Path("app/static/index.html").read_text(encoding="utf-8")
+    assert "onclick=" not in js_code
+    assert "onclick=" not in html_code
+

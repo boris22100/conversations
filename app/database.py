@@ -6,6 +6,33 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
+SCHEMA_VERSION = 1
+
+MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
+    (
+        1,
+        "Colonnes profil, présence, VIP, édition, épingles, réponses, TOTP 2FA et avatars webhooks",
+        [
+            ("users", "display_name", "display_name TEXT NOT NULL DEFAULT ''"),
+            ("users", "bio", "bio TEXT NOT NULL DEFAULT ''"),
+            ("users", "avatar", "avatar TEXT NOT NULL DEFAULT ''"),
+            ("users", "status", "status TEXT NOT NULL DEFAULT 'online'"),
+            ("users", "auto_away_minutes", "auto_away_minutes INTEGER NOT NULL DEFAULT 10"),
+            ("users", "vip_user_ids", "vip_user_ids TEXT NOT NULL DEFAULT '[]'"),
+            ("users", "totp_secret", "totp_secret TEXT NOT NULL DEFAULT ''"),
+            ("users", "totp_enabled", "totp_enabled INTEGER NOT NULL DEFAULT 0"),
+            ("users", "totp_backup_codes", "totp_backup_codes TEXT NOT NULL DEFAULT '[]'"),
+            ("users", "totp_last_step", "totp_last_step INTEGER NOT NULL DEFAULT 0"),
+            ("messages", "webhook_name", "webhook_name TEXT"),
+            ("messages", "edited_at", "edited_at TEXT"),
+            ("messages", "pinned", "pinned INTEGER NOT NULL DEFAULT 0"),
+            ("messages", "reply_to_id", "reply_to_id INTEGER"),
+            ("incoming_webhooks", "avatar", "avatar TEXT NOT NULL DEFAULT ''"),
+            ("messages", "webhook_id", "webhook_id INTEGER REFERENCES incoming_webhooks(id) ON DELETE SET NULL"),
+        ],
+    ),
+]
+
 
 async def get_db():
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -21,11 +48,39 @@ async def get_db():
     return db
 
 
-async def _add_column_if_missing(db, table: str, column_def: str):
-    try:
+async def _ensure_column(db, table: str, col_name: str, column_def: str) -> None:
+    cur = await db.execute(f"PRAGMA table_info({table})")
+    existing_cols = {row["name"] for row in await cur.fetchall()}
+    if col_name not in existing_cols:
         await db.execute(f"ALTER TABLE {table} ADD COLUMN {column_def}")
-    except Exception:
-        pass
+
+
+async def _apply_migrations(db) -> None:
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            description TEXT NOT NULL,
+            applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    ver_cur = await db.execute("PRAGMA user_version;")
+    current_version = int((await ver_cur.fetchone())[0])
+
+    app_cur = await db.execute("SELECT version FROM schema_migrations")
+    applied_versions = {int(r["version"]) for r in await app_cur.fetchall()}
+
+    for version, description, columns in MIGRATIONS:
+        if version <= current_version and version in applied_versions:
+            continue
+        for table, col_name, col_def in columns:
+            await _ensure_column(db, table, col_name, col_def)
+        await db.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)",
+            (version, description),
+        )
+        await db.execute(f"PRAGMA user_version = {int(version)};")
 
 
 async def init_db():
@@ -177,23 +232,7 @@ async def init_db():
             """
         )
 
-        # Migrations douces
-        await _add_column_if_missing(db, "users", "display_name TEXT NOT NULL DEFAULT ''")
-        await _add_column_if_missing(db, "users", "bio TEXT NOT NULL DEFAULT ''")
-        await _add_column_if_missing(db, "users", "avatar TEXT NOT NULL DEFAULT ''")
-        await _add_column_if_missing(db, "users", "status TEXT NOT NULL DEFAULT 'online'")
-        await _add_column_if_missing(db, "users", "auto_away_minutes INTEGER NOT NULL DEFAULT 10")
-        await _add_column_if_missing(db, "users", "vip_user_ids TEXT NOT NULL DEFAULT '[]'")
-        await _add_column_if_missing(db, "messages", "webhook_name TEXT")
-        await _add_column_if_missing(db, "messages", "edited_at TEXT")
-        await _add_column_if_missing(db, "messages", "pinned INTEGER NOT NULL DEFAULT 0")
-        await _add_column_if_missing(db, "messages", "reply_to_id INTEGER")
-        await _add_column_if_missing(db, "users", "totp_secret TEXT NOT NULL DEFAULT ''")
-        await _add_column_if_missing(db, "users", "totp_enabled INTEGER NOT NULL DEFAULT 0")
-        await _add_column_if_missing(db, "users", "totp_backup_codes TEXT NOT NULL DEFAULT '[]'")
-        await _add_column_if_missing(db, "users", "totp_last_step INTEGER NOT NULL DEFAULT 0")
-        await _add_column_if_missing(db, "incoming_webhooks", "avatar TEXT NOT NULL DEFAULT ''")
-        await _add_column_if_missing(db, "messages", "webhook_id INTEGER REFERENCES incoming_webhooks(id) ON DELETE SET NULL")
+        await _apply_migrations(db)
 
         await db.execute(
             "INSERT OR IGNORE INTO settings (key, value) VALUES ('jitsi_url', 'https://meet.jit.si')"

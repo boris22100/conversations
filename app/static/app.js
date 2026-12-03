@@ -164,7 +164,7 @@ function formatMessageText(text) {
     codeBlocks.push(
       `<div class="my-1.5 rounded-xl bg-app/90 border border-theme overflow-hidden">` +
         `<div class="flex items-center justify-between px-3 py-1 bg-elevated/70 border-b border-theme text-[10px] text-muted">` +
-        `<span>Code</span><button type="button" onclick="copyCodeBlock(this)" class="hover:text-accent font-medium">Copier</button></div>` +
+        `<span>Code</span><button type="button" data-action="copy-code" class="hover:text-accent font-medium">Copier</button></div>` +
         `<pre class="p-2.5 text-xs font-mono overflow-x-auto leading-relaxed"><code>${escapeHtml(code.replace(/\n$/, ""))}</code></pre></div>`
     );
     return `\x00CB${idx}\x00`;
@@ -527,7 +527,7 @@ function renderReactionsHtml(msgId, reactions = {}) {
     .map(([emoji, users]) => {
       const mine = users.some((u) => u.user_id === state.me.id);
       const title = users.map((u) => u.username).join(", ");
-      return `<button data-emoji="${escapeHtml(emoji)}" onclick="toggleReaction(${Number(msgId)}, this.dataset.emoji)" title="${escapeHtml(title)}" class="px-2.5 py-0.5 rounded-full text-xs border transition ${mine ? "item-active font-medium" : "bg-input border-theme text-muted"}">${escapeHtml(emoji)} <span class="ml-0.5 text-[11px]">${users.length}</span></button>`;
+      return `<button type="button" data-action="toggle-reaction" data-msg-id="${Number(msgId)}" data-emoji="${escapeHtml(emoji)}" title="${escapeHtml(title)}" class="px-2.5 py-0.5 rounded-full text-xs border transition ${mine ? "item-active font-medium" : "bg-input border-theme text-muted"}">${escapeHtml(emoji)} <span class="ml-0.5 text-[11px]">${users.length}</span></button>`;
     })
     .join("");
 }
@@ -578,10 +578,10 @@ function renderPinnedBar() {
         .map((m) => {
           const preview = (m.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 110);
           return `<div class="flex items-center justify-between gap-2 bg-input/80 border border-theme rounded-xl px-2.5 py-1">
-            <button type="button" onclick="scrollToMessage(${m.id})" class="flex-1 text-left truncate hover:opacity-80">
+            <button type="button" data-action="scroll-msg" data-target-id="${m.id}" class="flex-1 text-left truncate hover:opacity-80">
               <strong class="text-accent">${escapeHtml(m.username)}</strong> : <span class="text-muted">${escapeHtml(preview)}</span>
             </button>
-            <button type="button" aria-label="Désépingler" title="Désépingler" onclick="togglePin(${m.id})" class="text-muted hover:text-rose-400 px-1">✕</button>
+            <button type="button" data-action="toggle-pin" data-msg-id="${m.id}" aria-label="Désépingler" title="Désépingler" class="text-muted hover:text-rose-400 px-1">✕</button>
           </div>`;
         })
         .join("")}
@@ -614,17 +614,18 @@ function buildMessageElement(msg) {
   const div = document.createElement("div");
   div.id = `msg-${msg.id}`;
   div.dataset.msgId = String(msg.id);
+  div.dataset.username = msg.username || "";
   div.dataset.rawContent = msg.content || "";
   div.className = `group relative flex items-start gap-3 px-3 py-2 rounded-2xl transition ${
     mentioned ? "bg-emerald-500/10 border border-emerald-500/30" : "item-hover"
   }`;
   div.innerHTML = `
     <div class="flex opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity absolute right-3 -top-3 bg-surface border border-theme rounded-full px-1.5 py-0.5 gap-0.5 shadow-lg">
-      ${QUICK_REACTIONS.map((e) => `<button aria-label="Réagir avec ${e}" title="Réagir avec ${e}" onclick="toggleReaction(${msg.id}, '${e}')" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
-      <button aria-label="Répondre au message" onclick="replyToMessage(${msg.id}, ${JSON.stringify(msg.username).replace(/"/g, "&quot;")}, ${JSON.stringify(msg.content || "").replace(/"/g, "&quot;")})" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Répondre">↩️</button>
-      <button aria-label="${msg.pinned ? "Désépingler le message" : "Épingler le message"}" onclick="togglePin(${msg.id})" class="msg-pin-btn item-hover rounded-full px-1.5 py-0.5 text-xs ${msg.pinned ? "text-amber-400" : ""}" title="${msg.pinned ? "Désépingler" : "Épingler"}">📌</button>
-      ${canEdit ? `<button aria-label="Modifier le message" onclick="editMessage(${msg.id})" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Modifier">✏️</button>` : ""}
-      ${canDelete ? `<button aria-label="Supprimer le message" onclick="deleteMessage(${msg.id})" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
+      ${QUICK_REACTIONS.map((e) => `<button type="button" data-action="toggle-reaction" data-msg-id="${msg.id}" data-emoji="${e}" aria-label="Réagir avec ${e}" title="Réagir avec ${e}" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
+      <button type="button" data-action="reply-msg" data-msg-id="${msg.id}" aria-label="Répondre au message" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Répondre">↩️</button>
+      <button type="button" data-action="toggle-pin" data-msg-id="${msg.id}" aria-label="${msg.pinned ? "Désépingler le message" : "Épingler le message"}" class="msg-pin-btn item-hover rounded-full px-1.5 py-0.5 text-xs ${msg.pinned ? "text-amber-400" : ""}" title="${msg.pinned ? "Désépingler" : "Épingler"}">📌</button>
+      ${canEdit ? `<button type="button" data-action="edit-msg" data-msg-id="${msg.id}" aria-label="Modifier le message" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Modifier">✏️</button>` : ""}
+      ${canDelete ? `<button type="button" data-action="delete-msg" data-msg-id="${msg.id}" aria-label="Supprimer le message" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
     </div>
     ${msg.avatar_url
       ? `<img src="${escapeHtml(msg.avatar_url)}" alt="" class="w-9 h-9 rounded-xl object-cover shrink-0 mt-0.5 border border-theme" />`
@@ -640,7 +641,7 @@ function buildMessageElement(msg) {
       ${msg.reply_to
         ? msg.reply_to.deleted
           ? `<div class="border-l-2 border-theme bg-input/50 rounded-r-xl px-2.5 py-1 my-1 text-xs italic text-muted">↩️ Message supprimé</div>`
-          : `<button type="button" data-reply-to-id="${msg.reply_to.id}" onclick="scrollToMessage(${msg.reply_to.id})" class="block w-full text-left border-l-2 border-emerald-500/70 bg-input/70 hover:opacity-85 rounded-r-xl px-2.5 py-1 my-1 text-xs truncate"><span class="font-semibold text-accent">↩️ ${escapeHtml(msg.reply_to.username)}</span> : <span class="text-muted">${escapeHtml((msg.reply_to.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 100))}</span></button>`
+          : `<button type="button" data-action="scroll-msg" data-target-id="${msg.reply_to.id}" data-reply-to-id="${msg.reply_to.id}" class="block w-full text-left border-l-2 border-emerald-500/70 bg-input/70 hover:opacity-85 rounded-r-xl px-2.5 py-1 my-1 text-xs truncate"><span class="font-semibold text-accent">↩️ ${escapeHtml(msg.reply_to.username)}</span> : <span class="text-muted">${escapeHtml((msg.reply_to.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 100))}</span></button>`
         : ""}
       ${msg.content ? `<div class="msg-content text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</div>` : ""}
       ${renderAttachments(msg.attachments)}
@@ -1620,4 +1621,28 @@ $("message-input").addEventListener("keydown", (e) => {
     };
   }
 })();
+
+// --- Délégation d'événements sans onclick inline (CSP script-src 'self') ---
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-action]");
+  if (!btn) return;
+  const action = btn.dataset.action;
+  if (action === "copy-code") {
+    copyCodeBlock(btn);
+  } else if (action === "toggle-reaction") {
+    toggleReaction(Number(btn.dataset.msgId), btn.dataset.emoji);
+  } else if (action === "scroll-msg") {
+    scrollToMessage(Number(btn.dataset.targetId));
+  } else if (action === "toggle-pin") {
+    togglePin(Number(btn.dataset.msgId));
+  } else if (action === "reply-msg") {
+    const msgId = Number(btn.dataset.msgId);
+    const msgEl = document.getElementById(`msg-${msgId}`);
+    replyToMessage(msgId, msgEl?.dataset.username || "", msgEl?.dataset.rawContent || "");
+  } else if (action === "edit-msg") {
+    editMessage(Number(btn.dataset.msgId));
+  } else if (action === "delete-msg") {
+    deleteMessage(Number(btn.dataset.msgId));
+  }
+});
 
