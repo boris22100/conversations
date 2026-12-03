@@ -1,0 +1,322 @@
+import base64
+from datetime import datetime, timedelta, timezone
+import hashlib
+import os
+import re
+import secrets
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+import httpx
+import jwt
+
+from .. import database as db_mod
+from ..auth import ALGORITHM, COOKIE_SECURE, SECRET_KEY, create_token, hash_password
+from ..services.common import check_rate_limit, log_audit_event, set_auth_cookie
+
+router = APIRouter()
+
+OIDC_STATE_COOKIE = "conv_oidc_state"
+_DISCOVERY_CACHE: dict[str, dict] = {}
+
+
+def get_oidc_settings() -> dict:
+    issuer = os.getenv("OIDC_ISSUER_URL", "").strip().rstrip("/")
+    client_id = os.getenv("OIDC_CLIENT_ID", "").strip()
+    client_secret = os.getenv("OIDC_CLIENT_SECRET", "").strip()
+    redirect_uri = os.getenv("OIDC_REDIRECT_URI", "").strip()
+    provider_name = os.getenv("OIDC_PROVIDER_NAME", "SSO / OIDC").strip() or "SSO / OIDC"
+    scopes = os.getenv("OIDC_SCOPES", "openid profile email").strip() or "openid profile email"
+    auto_provision = os.getenv("OIDC_AUTO_PROVISION", "true").strip().lower() in ("1", "true", "yes", "on")
+    enabled = bool(issuer and client_id)
+    return {
+        "enabled": enabled,
+        "issuer": issuer,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "redirect_uri": redirect_uri,
+        "provider_name": provider_name,
+        "scopes": scopes,
+        "auto_provision": auto_provision,
+    }
+
+
+def _resolve_redirect_uri(request: Request, cfg: dict) -> str:
+    if cfg["redirect_uri"]:
+        return cfg["redirect_uri"]
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}/api/auth/oidc/callback"
+
+
+async def _fetch_oidc_metadata(issuer: str) -> dict:
+    if issuer in _DISCOVERY_CACHE:
+        return _DISCOVERY_CACHE[issuer]
+    well_known = f"{issuer}/.well-known/openid-configuration"
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        res = await client.get(well_known)
+        if res.status_code != 200:
+            raise HTTPException(502, "Impossible de joindre le fournisseur OIDC (.well-known).")
+        meta = res.json()
+    _DISCOVERY_CACHE[issuer] = meta
+    return meta
+
+
+async def _exchange_and_verify_oidc(
+    meta: dict,
+    cfg: dict,
+    code: str,
+    code_verifier: str,
+    redirect_uri: str,
+    expected_nonce: str,
+) -> dict:
+    token_data = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect_uri,
+        "client_id": cfg["client_id"],
+        "code_verifier": code_verifier,
+    }
+    if cfg["client_secret"]:
+        token_data["client_secret"] = cfg["client_secret"]
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        tok_res = await client.post(meta["token_endpoint"], data=token_data)
+        if tok_res.status_code != 200:
+            raise HTTPException(401, "Échec de l'échange du code OIDC auprès du fournisseur.")
+        tokens = tok_res.json()
+
+    id_token = tokens.get("id_token")
+    if not id_token:
+        raise HTTPException(401, "id_token absent de la réponse OIDC.")
+
+    jwks_uri = meta.get("jwks_uri")
+    if not jwks_uri:
+        raise HTTPException(502, "jwks_uri manquant dans la configuration OIDC.")
+
+    jwk_client = jwt.PyJWKClient(jwks_uri)
+    signing_key = jwk_client.get_signing_key_from_jwt(id_token)
+    claims = jwt.decode(
+        id_token,
+        signing_key.key,
+        algorithms=["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "EdDSA"],
+        audience=cfg["client_id"],
+        issuer=meta.get("issuer") or cfg["issuer"],
+    )
+    if expected_nonce and claims.get("nonce") != expected_nonce:
+        raise HTTPException(401, "Nonce OIDC invalide.")
+    return claims
+
+
+def _sanitize_oidc_username(claims: dict) -> str:
+    raw = (
+        claims.get("preferred_username")
+        or claims.get("nickname")
+        or (str(claims.get("email") or "").split("@")[0])
+        or f"sso_{hashlib.sha256(str(claims.get('sub', '')).encode()).hexdigest()[:10]}"
+    )
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]", "_", str(raw).strip())[:24]
+    if len(cleaned) < 3:
+        cleaned = f"user_{cleaned}"[:24]
+    return cleaned
+
+
+@router.get("/api/auth/oidc/config")
+async def oidc_public_config():
+    cfg = get_oidc_settings()
+    return {
+        "enabled": cfg["enabled"],
+        "provider_name": cfg["provider_name"] if cfg["enabled"] else "",
+    }
+
+
+@router.get("/api/auth/oidc/login")
+async def oidc_login(request: Request):
+    cfg = get_oidc_settings()
+    if not cfg["enabled"]:
+        raise HTTPException(404, "Authentification OIDC non configurée.")
+
+    client_ip = request.client.host if request.client else "unknown"
+    if not check_rate_limit(f"oidc:init:{client_ip}", 20, 60):
+        raise HTTPException(429, "Trop de tentatives SSO. Réessaie dans une minute.")
+
+    meta = await _fetch_oidc_metadata(cfg["issuer"])
+    state_val = secrets.token_urlsafe(24)
+    nonce_val = secrets.token_urlsafe(24)
+    code_verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    redirect_uri = _resolve_redirect_uri(request, cfg)
+
+    params = {
+        "response_type": "code",
+        "client_id": cfg["client_id"],
+        "redirect_uri": redirect_uri,
+        "scope": cfg["scopes"],
+        "state": state_val,
+        "nonce": nonce_val,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+    }
+    auth_url = f"{meta['authorization_endpoint']}?{urlencode(params)}"
+
+    state_jwt = jwt.encode(
+        {
+            "state": state_val,
+            "nonce": nonce_val,
+            "cv": code_verifier,
+            "ru": redirect_uri,
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
+        },
+        SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
+    resp = RedirectResponse(url=auth_url, status_code=302)
+    resp.set_cookie(
+        key=OIDC_STATE_COOKIE,
+        value=state_jwt,
+        httponly=True,
+        samesite="lax",
+        secure=COOKIE_SECURE,
+        max_age=600,
+    )
+    return resp
+
+
+@router.get("/api/auth/oidc/callback")
+async def oidc_callback(
+    request: Request,
+    code: str = "",
+    state: str = "",
+    error: str = "",
+):
+    cfg = get_oidc_settings()
+    if not cfg["enabled"]:
+        raise HTTPException(404, "Authentification OIDC non configurée.")
+
+    if error or not code or not state:
+        return RedirectResponse(url="/?oidc_error=cancelled", status_code=302)
+
+    raw_cookie = request.cookies.get(OIDC_STATE_COOKIE)
+    if not raw_cookie:
+        return RedirectResponse(url="/?oidc_error=state_missing", status_code=302)
+
+    try:
+        st_payload = jwt.decode(raw_cookie, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        return RedirectResponse(url="/?oidc_error=state_expired", status_code=302)
+
+    if not secrets.compare_digest(str(st_payload.get("state", "")), state):
+        return RedirectResponse(url="/?oidc_error=state_mismatch", status_code=302)
+
+    meta = await _fetch_oidc_metadata(cfg["issuer"])
+    claims = await _exchange_and_verify_oidc(
+        meta=meta,
+        cfg=cfg,
+        code=code,
+        code_verifier=st_payload["cv"],
+        redirect_uri=st_payload["ru"],
+        expected_nonce=st_payload.get("nonce", ""),
+    )
+
+    sub = str(claims.get("sub") or "").strip()
+    if not sub:
+        raise HTTPException(401, "Identifiant unique (sub) manquant dans le jeton OIDC.")
+
+    client_ip = request.client.host if request.client else "unknown"
+    db = await db_mod.get_db()
+    try:
+        # 1. Recherche par oidc_sub déjà lié
+        cur = await db.execute("SELECT id, username, role FROM users WHERE oidc_sub = ?", (sub,))
+        user_row = await cur.fetchone()
+
+        # 2. À défaut, liaison avec un compte existant portant le même username (si pas encore lié à un autre sub)
+        if not user_row:
+            candidate_uname = _sanitize_oidc_username(claims)
+            u_cur = await db.execute(
+                "SELECT id, username, role, oidc_sub FROM users WHERE LOWER(username) = LOWER(?)",
+                (candidate_uname,),
+            )
+            existing = await u_cur.fetchone()
+            if existing and not existing["oidc_sub"]:
+                await db.execute("UPDATE users SET oidc_sub = ? WHERE id = ?", (sub, existing["id"]))
+                await db.commit()
+                user_row = existing
+
+        # 3. Provisionnement automatique si autorisé
+        if not user_row:
+            if not cfg["auto_provision"]:
+                return RedirectResponse(url="/?oidc_error=provision_disabled", status_code=302)
+
+            cnt_cur = await db.execute("SELECT COUNT(*) AS c FROM users")
+            is_first_user = int((await cnt_cur.fetchone())["c"]) == 0
+            role = "admin" if is_first_user else "member"
+
+            base_uname = _sanitize_oidc_username(claims)
+            final_uname = base_uname
+            suffix = 1
+            while True:
+                chk = await db.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)", (final_uname,))
+                if not await chk.fetchone():
+                    break
+                suffix += 1
+                final_uname = f"{base_uname[:20]}_{suffix}"
+
+            display_name = str(claims.get("name") or "").strip()[:40]
+            ins = await db.execute(
+                "INSERT INTO users (username, password_hash, role, display_name, oidc_sub) VALUES (?, ?, ?, ?, ?)",
+                (final_uname, hash_password(secrets.token_urlsafe(32)), role, display_name, sub),
+            )
+            new_uid = int(ins.lastrowid)
+
+            if is_first_user:
+                ch_cur = await db.execute(
+                    "INSERT INTO channels (name, type, created_by) VALUES ('général', 'public', ?)",
+                    (new_uid,),
+                )
+                await db.execute(
+                    "INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?)",
+                    (ch_cur.lastrowid, new_uid),
+                )
+            else:
+                pub_cur = await db.execute("SELECT id FROM channels WHERE type = 'public'")
+                for ch in await pub_cur.fetchall():
+                    await db.execute(
+                        "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)",
+                        (ch["id"], new_uid),
+                    )
+
+            await log_audit_event(
+                db,
+                new_uid,
+                final_uname,
+                "auth.oidc_register",
+                target_type="user",
+                target_id=new_uid,
+                details=f"Provisionnement SSO ({role})",
+                ip_address=client_ip,
+            )
+            await db.commit()
+            user_id, username, user_role = new_uid, final_uname, role
+        else:
+            user_id, username, user_role = int(user_row["id"]), user_row["username"], user_row["role"]
+            await log_audit_event(
+                db,
+                user_id,
+                username,
+                "auth.oidc_login",
+                target_type="user",
+                target_id=user_id,
+                details="Connexion SSO OIDC",
+                ip_address=client_ip,
+            )
+            await db.commit()
+    finally:
+        await db.close()
+
+    token = create_token(user_id, username, user_role)
+    resp = RedirectResponse(url="/", status_code=302)
+    resp.delete_cookie(OIDC_STATE_COOKIE)
+    set_auth_cookie(resp, token)
+    return resp

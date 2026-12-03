@@ -2,6 +2,14 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.6.4] - 2026-12-03
+
+### Ajouté
+- **Authentification OpenID Connect (OIDC / SSO) optionnelle (`app/api/oidc.py`)** : flux Authorization Code + PKCE (`S256`) + `nonce` avec vérification cryptographique JWKS, liaison de compte (`oidc_sub`) ou provisionnement automatique (`OIDC_AUTO_PROVISION`), compatible Stalwart, Authentik, Keycloak et Pocket ID.
+- **2FA obligatoire pour les administrateurs (`REQUIRE_ADMIN_2FA`)** : politique optionnelle imposant l'activation du TOTP 2FA aux comptes administrateurs pour accéder aux endpoints d'administration.
+- **Journal d'audit administrateur (`GET /api/admin/audit-logs`)** : enregistrement des événements d'authentification et actions sensibles dans la table `audit_logs` (migration SQLite `v3`) avec onglet dédié dans la modale d'administration.
+- **Observabilité (`/healthz` & `/metrics` Prometheus)** : sonde de santé SQLite/WAL sur `/healthz` et export des métriques applicatives, WebSocket, disque et HTTP au format Prometheus sur `/metrics` (protégé par `METRICS_TOKEN` ou session administrateur).
+
 ## [0.6.3] - 2026-12-03
 
 ### Ajouté

@@ -1874,3 +1874,80 @@ function closeLightbox() {
   }
 })();
 
+// --- SSO OIDC (écran de connexion) & Journal d'Audit (administration) ---
+(function initOidcAndAudit() {
+  fetch("/api/auth/oidc/config")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((cfg) => {
+      if (cfg && cfg.enabled) {
+        const box = document.getElementById("oidc-login-box");
+        const lbl = document.getElementById("oidc-provider-label");
+        if (lbl) lbl.textContent = `Continuer avec ${cfg.provider_name || "SSO"}`;
+        if (box) box.classList.remove("hidden");
+      }
+    })
+    .catch(() => {});
+
+  const params = new URLSearchParams(location.search);
+  const oidcErr = params.get("oidc_error");
+  if (oidcErr) {
+    const errEl = document.getElementById("auth-error");
+    const messages = {
+      cancelled: "Authentification SSO annulée ou refusée.",
+      state_missing: "Session SSO expirée, merci de réessayer.",
+      state_expired: "Délai d'authentification SSO dépassé, merci de réessayer.",
+      state_mismatch: "Vérification de sécurité SSO invalide.",
+      provision_disabled: "Aucun compte local associé à cet identifiant SSO.",
+    };
+    if (errEl) {
+      errEl.textContent = messages[oidcErr] || "Erreur lors de la connexion SSO.";
+      errEl.classList.remove("hidden");
+    }
+    history.replaceState({}, "", "/");
+  }
+
+  async function renderAuditLogs() {
+    const listEl = document.getElementById("admin-audit-list");
+    if (!listEl) return;
+    try {
+      const logs = await api("/api/admin/audit-logs?limit=50");
+      if (!logs.length) {
+        listEl.innerHTML = `<p class="text-muted">Aucun événement enregistré pour le moment.</p>`;
+        return;
+      }
+      listEl.innerHTML = logs
+        .map((l) => {
+          const dt = new Date(l.created_at + "Z").toLocaleString("fr-FR", {
+            day: "2-digit",
+            month: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          const target = l.target_type ? ` <span class="text-muted">(${escapeHtml(l.target_type)} #${escapeHtml(l.target_id)})</span>` : "";
+          const det = l.details ? ` — <span class="text-muted">${escapeHtml(l.details)}</span>` : "";
+          return `<div class="bg-input border border-theme rounded-xl px-3 py-2 flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <span class="font-semibold text-accent">${escapeHtml(l.actor_username)}</span> • <code class="font-mono text-[11px]">${escapeHtml(l.action)}</code>${target}${det}
+            </div>
+            <span class="text-[11px] text-muted shrink-0">${dt}</span>
+          </div>`;
+        })
+        .join("");
+    } catch (err) {
+      listEl.innerHTML = `<p class="text-rose-400">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  const adminBtn = document.getElementById("btn-admin");
+  if (adminBtn) {
+    adminBtn.addEventListener("click", () => {
+      renderAuditLogs();
+    });
+  }
+  document.querySelectorAll('.admin-tab[data-tab="audit"]').forEach((tab) => {
+    tab.addEventListener("click", () => {
+      renderAuditLogs();
+    });
+  });
+})();
+

@@ -6,7 +6,7 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
@@ -29,6 +29,13 @@ COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
             ("messages", "reply_to_id", "reply_to_id INTEGER"),
             ("incoming_webhooks", "avatar", "avatar TEXT NOT NULL DEFAULT ''"),
             ("messages", "webhook_id", "webhook_id INTEGER REFERENCES incoming_webhooks(id) ON DELETE SET NULL"),
+        ],
+    ),
+    (
+        3,
+        "Colonne OIDC subject sur users",
+        [
+            ("users", "oidc_sub", "oidc_sub TEXT NOT NULL DEFAULT ''"),
         ],
     ),
 ]
@@ -66,6 +73,29 @@ SQL_MIGRATIONS: list[tuple[int, str, str]] = [
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             PRIMARY KEY (poll_id, option_id, user_id)
         );
+        """,
+    ),
+    (
+        3,
+        "Index OIDC subject et table journal d'audit (audit_logs)",
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc_sub
+            ON users(oidc_sub) WHERE oidc_sub != '';
+
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            actor_username TEXT NOT NULL DEFAULT 'system',
+            action TEXT NOT NULL,
+            target_type TEXT NOT NULL DEFAULT '',
+            target_id TEXT NOT NULL DEFAULT '',
+            details TEXT NOT NULL DEFAULT '',
+            ip_address TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_created
+            ON audit_logs(id DESC);
         """,
     ),
 ]
@@ -152,6 +182,7 @@ async def init_db():
                 totp_enabled INTEGER NOT NULL DEFAULT 0,
                 totp_backup_codes TEXT NOT NULL DEFAULT '[]',
                 totp_last_step INTEGER NOT NULL DEFAULT 0,
+                oidc_sub TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -305,6 +336,21 @@ async def init_db():
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 PRIMARY KEY (poll_id, option_id, user_id)
             );
+
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                actor_username TEXT NOT NULL DEFAULT 'system',
+                action TEXT NOT NULL,
+                target_type TEXT NOT NULL DEFAULT '',
+                target_id TEXT NOT NULL DEFAULT '',
+                details TEXT NOT NULL DEFAULT '',
+                ip_address TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_created
+                ON audit_logs(id DESC);
             """
         )
 

@@ -10,6 +10,7 @@ from ..auth import get_current_user
 from ..services.common import (
     enrich_messages,
     get_user_display,
+    log_audit_event,
     require_admin,
     require_channel_access,
 )
@@ -128,6 +129,7 @@ async def create_channel(payload: ChannelCreate, user: dict = Depends(get_curren
                 "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)",
                 (channel_id, uid),
             )
+        await log_audit_event(db, user["id"], user["username"], "channel.created", "channel", channel_id, f"#{name} ({payload.type})")
         await db.commit()
 
         event = {"type": "channel_created", "channel": {"id": channel_id, "name": name, "type": payload.type}}
@@ -157,6 +159,7 @@ async def delete_channel(channel_id: int, user: dict = Depends(require_admin)):
         )
         files = [r["stored_name"] for r in await att_cur.fetchall()]
 
+        await log_audit_event(db, user["id"], user["username"], "channel.deleted", "channel", channel_id, f"#{ch['name']}")
         await db.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
         await db.commit()
     finally:
