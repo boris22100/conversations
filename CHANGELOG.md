@@ -2,6 +2,11 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [0.6.7] - 2026-12-03
+
+### Corrigé
+- **Ancrage plein écran mobile (`fixed inset-0`) & suppression de l'auto-focus sur smartphone** : empêche le défilement vertical du document provoqué par `100vh` et le focus automatique de la zone de saisie sur Chrome Android, garantissant la visibilité permanente de l'en-tête (`☰`, nom du canal, recherche).
+
 ## [0.6.6] - 2026-12-03
 
 ### Corrigé
