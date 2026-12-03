@@ -4,8 +4,8 @@
 
 | Version | Statut |
 | --- | --- |
-| `0.8.x` | Maintenue (branche de stabilisation avant `1.0.0`) |
-| `< 0.8.0` | Non maintenue (migrer vers `0.8.0`) |
+| `1.0.x` | Maintenue (version stable officielle) |
+| `< 1.0.0` | Non maintenue (migrer vers `1.0.0`) |
 
 ## Signaler une vulnérabilité
 

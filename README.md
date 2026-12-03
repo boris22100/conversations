@@ -1,6 +1,6 @@
 # <img src="app/static/icon.svg" alt="Conversations" width="32" align="absmiddle" /> Conversations
 
-**Conversations** (`v0.8.1`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
+**Conversations** (`v1.0.0`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
 
 ## Aperçu de l'interface
 
@@ -8,7 +8,7 @@
 | :---: | :---: |
 | ![Interface bureau Conversations](docs/screenshots/desktop-chat.png) | ![Interface mobile Conversations](docs/screenshots/mobile-chat.png) |
 
-## Périmètre & Contrat technique (`v0.8.1` -> `1.0.0`)
+## Périmètre & Contrat technique (`v1.0.0` -> `1.0.0`)
 
 - **Topologie supportée** : **mono-conteneur (`1 instance`)** avec volume persistant `/data` (`ConnectionManager` en mémoire, pas de scale-out horizontal).
 - **Compatibilité ascendante des données** : migrations SQLite automatiques via `PRAGMA user_version` (`v4`), validées en CI depuis les archives `v0.5.x` et `v0.6.x`.
@@ -28,7 +28,7 @@
 ```yaml
 services:
   conversations:
-    image: ghcr.io/boris22100/conversations:0.8.1
+    image: ghcr.io/boris22100/conversations:1.0.0
     container_name: conversations
     restart: unless-stopped
     ports:
@@ -69,7 +69,7 @@ services:
 | `OIDC_AUTO_PROVISION` | `true` | Création automatique d'un compte local au premier login OIDC. |
 | `OIDC_AUTO_LINK` | `false` | Liaison automatique par e-mail vérifié (désactivée par défaut). |
 
-## Mise à jour (`0.6.x -> 0.8.1`)
+## Mise à jour (`0.6.x -> 1.0.0`)
 
 ```bash
 cd /opt/conversations && mkdir -p backups

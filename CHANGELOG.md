@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.0.0] - 2026-12-03
+
+### Release Majeure (Stable)
+- **Contrat de stabilité & Production** : Gel de l'API REST, du protocole WebSocket et du schéma SQLite `v4` (`PRAGMA user_version`) pour une architecture mono-conteneur légère et souveraine.
+- **Sécurité & Contrôle d'accès** : Validation continue via 66 tests automatisés (matrice paramétrée de 120 assertions d'autorisation par rôle), 2FA TOTP anti-rejeu, SSO OIDC PKCE (`S256`) et CSP stricte.
+- **Accessibilité & Expérience** : Conformité WCAG 2.1 AA / RGAA 4.1 validée par Playwright + `axe-core`, file d'attente hors-ligne (*Outbox*), sourdine par canal, badge PWA natif et galerie média.
+
 ## [0.8.1] - 2026-12-03
 
 ### Corrigé & Documentation
