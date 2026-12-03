@@ -171,3 +171,43 @@ async def delete_invite(code: str, user: dict = Depends(require_admin)):
         return {"ok": True}
     finally:
         await db.close()
+
+class AdminUserOidcPayload(BaseModel):
+    oidc_sub: str = ""
+
+
+@router.post("/api/admin/users/{target_id}/oidc")
+async def set_user_oidc_subject(
+    target_id: int,
+    payload: AdminUserOidcPayload,
+    user: dict = Depends(require_admin),
+):
+    sub = payload.oidc_sub.strip()
+    if len(sub) > 255:
+        raise HTTPException(400, "Identifiant OIDC (sub) trop long.")
+
+    db = await db_mod.get_db()
+    try:
+        u_cur = await db.execute("SELECT id, username FROM users WHERE id = ?", (target_id,))
+        target = await u_cur.fetchone()
+        if not target:
+            raise HTTPException(404, "Utilisateur introuvable.")
+
+        if sub:
+            dup_cur = await db.execute(
+                "SELECT id FROM users WHERE oidc_sub = ? AND id != ?",
+                (sub, target_id),
+            )
+            if await dup_cur.fetchone():
+                raise HTTPException(409, "Cet identifiant OIDC est déjà associé à un autre compte.")
+
+        await db.execute("UPDATE users SET oidc_sub = ? WHERE id = ?", (sub, target_id))
+        action = "user.oidc_linked" if sub else "user.oidc_unlinked"
+        detail = f"Liaison OIDC manuelle ({target['username']})" if sub else f"Déliaison OIDC ({target['username']})"
+        await log_audit_event(db, user["id"], user["username"], action, "user", target_id, detail)
+        await db.commit()
+    finally:
+        await db.close()
+
+    return {"ok": True, "user_id": target_id, "oidc_linked": bool(sub)}
+

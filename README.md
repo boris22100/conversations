@@ -44,7 +44,7 @@ Messagerie temps réel auto-hébergée, légère et souveraine. Conçue dans un 
 
 - **Image Docker compacte** : construite en multi-stage sur `python:3.12-alpine` (`linux/amd64` & `linux/arm64`), sans compilateur ni cache `pip` dans l'image finale.
 - **Zéro service annexe** : pas de Redis, pas de PostgreSQL, pas de broker externe — un seul processus Python + SQLite suffit pour une équipe ou un collectif.
-- **Réseau & navigateur allégés** : assets statiques versionnés (`?v=0.6.7`), compression Gzip, et absence totale de frameworks lourds ou trackers externes.
+- **Réseau & navigateur allégés** : assets statiques versionnés (`?v=0.6.8`), compression Gzip, et absence totale de frameworks lourds ou trackers externes.
 
 ---
 
@@ -139,6 +139,7 @@ Au premier accès, le premier compte créé devient automatiquement **administra
 | `OIDC_REDIRECT_URI` | URL de callback OIDC explicite (déduite automatiquement des en-têtes proxy si vide) | *(auto)* |
 | `OIDC_SCOPES` | Scopes OIDC demandés lors de l'authentification | `openid profile email` |
 | `OIDC_AUTO_PROVISION` | Crée automatiquement un compte local lors de la première connexion SSO | `true` |
+| `OIDC_AUTO_LINK` | Autorise la liaison automatique à un compte existant via `email_verified=true` | `false` |
 | `METRICS_TOKEN` | Jeton `Bearer` autorisant la collecte Prometheus sur `GET /metrics` | *(vide — accès session admin)* |
 
 ### Mise à jour
@@ -163,7 +164,7 @@ curl -X POST https://votre-domaine/api/webhooks/in/VOTRE_TOKEN \
 
 ### Sonde de santé & Métriques Prometheus
 
-- **Healthcheck (`GET /healthz`)** : vérifie la disponibilité de SQLite et le mode WAL (`{"status":"ok","version":"0.6.7","db":"ok","journal_mode":"wal"}`).
+- **Healthcheck (`GET /healthz`)** : vérifie la disponibilité de SQLite et le mode WAL (`{"status":"ok","version":"0.6.8","db":"ok","journal_mode":"wal"}`).
 - **Métriques (`GET /metrics`)** : expose au format OpenMetrics/Prometheus les connexions WebSocket actives, utilisateurs en ligne, compteurs de messages/canaux/sondages, taille de la base + WAL, espace des pièces jointes et latences HTTP :
 
 ```yaml
@@ -185,7 +186,7 @@ scrape_configs:
 - **Accessibilité vérifiée** : voir [ACCESSIBILITY.md](ACCESSIBILITY.md) (navigation clavier, focus traps, 3 thèmes contrastés WCAG AA, audit `axe-core` desktop et mobile).
 - **Chaîne CI/CD automatisée** : linting `ruff`, **33 tests automatisés `pytest`** (API, sécurité, migrations, OIDC, sondages, RGPD), audit de dépendances `pip-audit`, **tests E2E Playwright + `axe-core`** (3 thèmes, modales, clavier et viewport mobile `390×844`) et scan d'image Docker **Trivy**.
 
-### Limites connues & compromis assumés (`v0.6.7`)
+### Limites connues & compromis assumés (`v0.6.8`)
 - **Déploiement mono-nœud (SQLite)** : l'état des connexions WebSocket, la présence et les compteurs de limitation de débit (*rate limiting*) résident en mémoire du processus Uvicorn ; l'application est dimensionnée pour une instance unique (`replicas: 1`).
 - **WebSockets derrière proxy inverse** : le proxy doit relayer les en-têtes `Upgrade` et `Connection` sur `/ws` avec un timeout d'inactivité supérieur à 75 secondes (le client envoie un heartbeat toutes les 25 s).
 - **Interface uniquement en français** : aucune bascule multilingue intégrée à ce stade.

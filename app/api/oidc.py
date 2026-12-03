@@ -29,6 +29,7 @@ def get_oidc_settings() -> dict:
     provider_name = os.getenv("OIDC_PROVIDER_NAME", "SSO / OIDC").strip() or "SSO / OIDC"
     scopes = os.getenv("OIDC_SCOPES", "openid profile email").strip() or "openid profile email"
     auto_provision = os.getenv("OIDC_AUTO_PROVISION", "true").strip().lower() in ("1", "true", "yes", "on")
+    auto_link = os.getenv("OIDC_AUTO_LINK", "false").strip().lower() in ("1", "true", "yes", "on")
     enabled = bool(issuer and client_id)
     return {
         "enabled": enabled,
@@ -39,6 +40,7 @@ def get_oidc_settings() -> dict:
         "provider_name": provider_name,
         "scopes": scopes,
         "auto_provision": auto_provision,
+        "auto_link": auto_link,
     }
 
 
@@ -227,24 +229,39 @@ async def oidc_callback(
     client_ip = request.client.host if request.client else "unknown"
     db = await db_mod.get_db()
     try:
-        # 1. Recherche par oidc_sub déjà lié
+        # 1. Recherche par oidc_sub déjà lié (seul chemin actif par défaut)
         cur = await db.execute("SELECT id, username, role FROM users WHERE oidc_sub = ?", (sub,))
         user_row = await cur.fetchone()
+        just_linked = False
 
-        # 2. À défaut, liaison avec un compte existant portant le même username (si pas encore lié à un autre sub)
-        if not user_row:
-            candidate_uname = _sanitize_oidc_username(claims)
-            u_cur = await db.execute(
-                "SELECT id, username, role, oidc_sub FROM users WHERE LOWER(username) = LOWER(?)",
-                (candidate_uname,),
-            )
-            existing = await u_cur.fetchone()
-            if existing and not existing["oidc_sub"]:
-                await db.execute("UPDATE users SET oidc_sub = ? WHERE id = ?", (sub, existing["id"]))
-                await db.commit()
-                user_row = existing
+        # 2. Liaison automatique UNIQUEMENT si OIDC_AUTO_LINK=true ET email_verified=True
+        if not user_row and cfg["auto_link"] and claims.get("email_verified") is True:
+            verified_email = str(claims.get("email") or "").strip().lower()
+            if "@" in verified_email:
+                local_part = re.sub(r"[^a-zA-Z0-9._-]", "_", verified_email.split("@", 1)[0])[:24]
+                u_cur = await db.execute(
+                    "SELECT id, username, role, oidc_sub FROM users WHERE LOWER(username) IN (LOWER(?), LOWER(?))",
+                    (verified_email, local_part),
+                )
+                matches = [r for r in await u_cur.fetchall() if not r["oidc_sub"]]
+                if len(matches) == 1:
+                    existing = matches[0]
+                    await db.execute("UPDATE users SET oidc_sub = ? WHERE id = ?", (sub, existing["id"]))
+                    await log_audit_event(
+                        db,
+                        int(existing["id"]),
+                        existing["username"],
+                        "auth.oidc_link",
+                        target_type="user",
+                        target_id=existing["id"],
+                        details=f"Liaison SSO par email vérifié ({verified_email})",
+                        ip_address=client_ip,
+                    )
+                    await db.commit()
+                    user_row = existing
+                    just_linked = True
 
-        # 3. Provisionnement automatique si autorisé
+        # 3. Provisionnement automatique d'un nouveau compte si autorisé (sans jamais écraser un compte existant)
         if not user_row:
             if not cfg["auto_provision"]:
                 return RedirectResponse(url="/?oidc_error=provision_disabled", status_code=302)
@@ -301,17 +318,18 @@ async def oidc_callback(
             user_id, username, user_role = new_uid, final_uname, role
         else:
             user_id, username, user_role = int(user_row["id"]), user_row["username"], user_row["role"]
-            await log_audit_event(
-                db,
-                user_id,
-                username,
-                "auth.oidc_login",
-                target_type="user",
-                target_id=user_id,
-                details="Connexion SSO OIDC",
-                ip_address=client_ip,
-            )
-            await db.commit()
+            if not just_linked:
+                await log_audit_event(
+                    db,
+                    user_id,
+                    username,
+                    "auth.oidc_login",
+                    target_type="user",
+                    target_id=user_id,
+                    details="Connexion SSO OIDC",
+                    ip_address=client_ip,
+                )
+                await db.commit()
     finally:
         await db.close()
 
