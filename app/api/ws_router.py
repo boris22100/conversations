@@ -28,14 +28,21 @@ async def websocket_endpoint(ws: WebSocket):
 
     db = await db_mod.get_db()
     try:
-        cur = await db.execute("SELECT status FROM users WHERE id = ?", (user["id"],))
+        cur = await db.execute("SELECT status, token_version FROM users WHERE id = ?", (user["id"],))
         row = await cur.fetchone()
         if not row:
+            await ws.close(code=1008)
+            return
+        # K5 : un jeton révoqué (logout, changement de mot de passe, rotation 2FA)
+        # ne peut plus ouvrir de WebSocket.
+        if int(row["token_version"]) != int(user.get("tver", 0)):
             await ws.close(code=1008)
             return
         pref_status = row["status"]
     finally:
         await db.close()
+
+    last_authz_check = asyncio.get_event_loop().time()
 
     await manager.connect(user["id"], ws, pref_status)
     try:
@@ -50,6 +57,23 @@ async def websocket_endpoint(ws: WebSocket):
             msg_type = data.get("type")
 
             if msg_type == "ping":
+                # K5 : revalidation périodique de la session (toutes les 5 min) sur les
+                # WebSockets de longue durée.
+                now_mono = asyncio.get_event_loop().time()
+                if now_mono - last_authz_check > 300.0:
+                    last_authz_check = now_mono
+                    recheck = decode_token(ws.cookies.get(COOKIE_NAME) or "")
+                    db = await db_mod.get_db()
+                    try:
+                        v_cur = await db.execute(
+                            "SELECT token_version FROM users WHERE id = ?", (user["id"],)
+                        )
+                        v_row = await v_cur.fetchone()
+                    finally:
+                        await db.close()
+                    if not v_row or not recheck or int(v_row["token_version"]) != int(recheck["tver"]):
+                        await ws.close(code=1008)
+                        break
                 await ws.send_json({"type": "pong", "ts": data.get("ts")})
                 continue
 

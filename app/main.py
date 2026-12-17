@@ -1,17 +1,21 @@
 import asyncio
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse
 import time
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api import admin, auth, channels, media, messages, observability, oidc, polls, webhooks, ws_router
+from .auth import validate_env_secrets
 from .database import DB_PATH, UPLOAD_DIR, init_db
 from .icons import ensure_pwa_icons
 from .push import ensure_vapid_keys
 from .services.common import _RATE_BUCKETS, run_retention_and_maintenance  # noqa: F401
 from .services.metrics import record_http_request
+from .version import APP_VERSION
 
 
 async def _periodic_maintenance_loop():
@@ -29,6 +33,8 @@ async def _periodic_maintenance_loop():
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # Commun #4 : refuse de démarrer avec un secret copié depuis la documentation.
+    validate_env_secrets()
     await init_db()
     ensure_vapid_keys()
     ensure_pwa_icons()
@@ -43,9 +49,58 @@ async def lifespan(_: FastAPI):
             pass
 
 
-app = FastAPI(title="Conversations", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Conversations", version=APP_VERSION, lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
+
+# Commun #3 : défense CSRF complémentaire à SameSite=Lax (qui laisse passer les
+# sous-domaines voisins). Toute requête de modification authentifiée PAR COOKIE doit
+# prouver qu'elle vient du même site : en-tête Sec-Fetch-Site des navigateurs modernes
+# ou en-tête Origin. Les routes à authentification propre (webhooks à jeton, callback
+# OIDC) et les clients non-navigateurs (aucun de ces en-têtes) ne sont pas concernés.
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_CSRF_EXEMPT_PREFIXES = (
+    "/api/webhooks/in/",       # authentification par jeton d'URL
+    "/api/auth/oidc/callback",  # redirection signée du fournisseur d'identité
+)
+
+
+def _allowed_request_hosts(request: Request) -> set[str]:
+    hosts = set()
+    for header in ("host", "x-forwarded-host"):
+        raw = request.headers.get(header, "")
+        for part in raw.split(","):
+            part = part.strip().lower()
+            if part:
+                hosts.add(part.split(":")[0] if ":" not in part else part)
+    if not hosts:
+        hosts.add(request.url.netloc.lower())
+    return hosts
+
+
+@app.middleware("http")
+async def csrf_origin_middleware(request: Request, call_next):
+    if request.method in _MUTATING_METHODS and not request.url.path.startswith(_CSRF_EXEMPT_PREFIXES):
+        if request.cookies.get("conv_token"):
+            sec_fetch_site = (request.headers.get("sec-fetch-site") or "").lower()
+            origin = (request.headers.get("origin") or "").strip()
+            if sec_fetch_site:
+                if sec_fetch_site not in ("same-origin", "none"):
+                    return JSONResponse({"detail": "Requête cross-site refusée."}, status_code=403)
+            elif origin:
+                try:
+                    origin_host = urlparse(origin).netloc.lower()
+                except Exception:
+                    origin_host = ""
+                allowed = _allowed_request_hosts(request)
+                if not origin_host or not any(
+                    origin_host == h or origin_host.split(":")[0] == str(h).split(":")[0] for h in allowed
+                ):
+                    return JSONResponse({"detail": "Origine non autorisée."}, status_code=403)
+            # Ni Sec-Fetch-Site ni Origin : client non-navigateur (curl, intégrations).
+            # Un navigateur moderne enverrait au minimum Sec-Fetch-Site.
+    return await call_next(request)
 
 
 @app.middleware("http")

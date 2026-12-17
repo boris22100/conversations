@@ -12,7 +12,16 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .. import database as db_mod
-from ..auth import COOKIE_NAME, create_token, get_current_user, hash_password, verify_password
+from ..auth import (
+    COOKIE_NAME,
+    bump_token_version,
+    create_token,
+    decode_token,
+    get_current_user,
+    hash_password,
+    verify_password_async,
+    verify_password_or_dummy,
+)
 from ..services.common import (
     MAX_AVATAR_BYTES,
     VALID_STATUSES,
@@ -21,9 +30,11 @@ from ..services.common import (
     _delete_user_account_db,
     _process_avatar_bytes,
     check_rate_limit,
+    clear_rate_key,
     format_avatar_url,
     log_audit_event,
     parse_vip_ids,
+    record_rate_event,
     set_auth_cookie,
 )
 from ..totp import (
@@ -159,21 +170,42 @@ async def register(payload: AuthPayload, request: Request, response: Response):
         await db.close()
 
 
+async def _progressive_login_delay(fail_count: int) -> None:
+    """Délai progressif après échecs répétés (K6) : 0,5 s puis doublement, plafonné à 4 s."""
+    if fail_count >= 3:
+        await asyncio.sleep(min(0.5 * (2 ** (fail_count - 3)), 4.0))
+
+
 @router.post("/api/auth/login")
 async def login(payload: AuthPayload, request: Request, response: Response):
     client_ip = request.client.host if request.client else "unknown"
     uname = payload.username.strip().lower()
-    if not check_rate_limit(f"login:ip:{client_ip}", 25, 60) or not check_rate_limit(f"login:user:{uname}", 10, 60):
-        raise HTTPException(429, "Trop de tentatives de connexion. Réessaie dans une minute.")
+    # K6 : on ne compte QUE les échecs, par couple (IP, utilisateur), avec délai progressif.
+    # Un plafond d'échecs par IP subsiste comme garde-fou DoS (jamais les connexions réussies).
+    fail_key = f"login:fail:{client_ip}:{uname}"
+    if not check_rate_limit(f"login:ipfail:{client_ip}", 100, 60):
+        raise HTTPException(429, "Trop d'échecs depuis cette adresse. Réessaie dans une minute.")
     db = await db_mod.get_db()
     try:
         cur = await db.execute(
-            "SELECT id, username, display_name, bio, avatar, status, auto_away_minutes, vip_user_ids, totp_secret, totp_enabled, totp_backup_codes, totp_last_step, password_hash, role FROM users WHERE username = ?",
+            "SELECT id, username, display_name, bio, avatar, status, auto_away_minutes, vip_user_ids, totp_secret, totp_enabled, totp_backup_codes, totp_last_step, token_version, password_hash, role FROM users WHERE username = ?",
             (payload.username.strip(),),
         )
         user = await cur.fetchone()
-        if not user or not verify_password(payload.password, user["password_hash"]):
+
+        async def _register_failure() -> None:
+            fails = record_rate_event(fail_key, 300)
+            if fails >= 10:
+                raise HTTPException(429, "Trop de tentatives échouées pour ce compte. Réessaie dans 5 minutes.")
+            await _progressive_login_delay(fails)
             raise HTTPException(401, "Identifiants incorrects.")
+
+        if not user:
+            # Temps de réponse identique que le compte existe ou non (anti-énumération).
+            await verify_password_or_dummy(payload.password, None)
+            await _register_failure()
+        if not await verify_password_async(payload.password, user["password_hash"]):
+            await _register_failure()
 
         if user["totp_enabled"]:
             code_in = (payload.totp_code or "").strip()
@@ -203,11 +235,12 @@ async def login(payload: AuthPayload, request: Request, response: Response):
                     await db.commit()
                     valid_totp = True
             if not valid_totp:
-                raise HTTPException(401, "Code 2FA ou code de secours invalide.")
+                await _register_failure()
 
+        clear_rate_key(fail_key)
         await log_audit_event(db, user["id"], user["username"], "auth.login", "user", user["id"], "Connexion locale", client_ip)
         await db.commit()
-        token = create_token(user["id"], user["username"], user["role"])
+        token = create_token(user["id"], user["username"], user["role"], int(user["token_version"]))
         set_auth_cookie(response, token)
         return {
             "id": user["id"],
@@ -226,7 +259,17 @@ async def login(payload: AuthPayload, request: Request, response: Response):
 
 
 @router.post("/api/auth/logout")
-async def logout(response: Response):
+async def logout(request: Request, response: Response):
+    # K5 : révocation côté serveur du jeton présenté (s'il est encore valide),
+    # en complément de la suppression du cookie.
+    token = request.cookies.get(COOKIE_NAME)
+    if token:
+        token_data = decode_token(token)
+        if token_data:
+            try:
+                await bump_token_version(token_data["id"])
+            except Exception:
+                pass
     response.delete_cookie(COOKIE_NAME)
     return {"ok": True}
 
@@ -269,7 +312,7 @@ async def setup_2fa(user: dict = Depends(get_current_user)):
 
 
 @router.post("/api/profile/2fa/verify")
-async def verify_2fa(payload: TotpVerifyPayload, user: dict = Depends(get_current_user)):
+async def verify_2fa(payload: TotpVerifyPayload, user: dict = Depends(get_current_user), response: Response = None):
     if not check_rate_limit(f"2fa:verify:{user['id']}", 10, 60):
         raise HTTPException(429, "Trop de tentatives. Réessaie dans une minute.")
     db = await db_mod.get_db()
@@ -290,6 +333,9 @@ async def verify_2fa(payload: TotpVerifyPayload, user: dict = Depends(get_curren
             (matched_step, json.dumps(hashed_codes), user["id"]),
         )
         await db.commit()
+        # K5 : rotation de session à l'activation du 2FA (les autres sessions sont révoquées).
+        new_version = await bump_token_version(user["id"])
+        set_auth_cookie(response, create_token(user["id"], user["username"], user["role"], new_version))
         await manager.broadcast_all({"type": "channels_refresh"})
         return {"ok": True, "totp_enabled": True, "backup_codes": plain_codes}
     finally:
@@ -297,18 +343,23 @@ async def verify_2fa(payload: TotpVerifyPayload, user: dict = Depends(get_curren
 
 
 @router.post("/api/profile/2fa/disable")
-async def disable_2fa(payload: TotpDisablePayload, user: dict = Depends(get_current_user)):
+async def disable_2fa(payload: TotpDisablePayload, user: dict = Depends(get_current_user), response: Response = None):
+    if not check_rate_limit(f"pwd:verify:{user['id']}", 5, 60):
+        raise HTTPException(429, "Trop de tentatives. Réessaie dans une minute.")
     db = await db_mod.get_db()
     try:
         cur = await db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],))
         row = await cur.fetchone()
-        if not row or not verify_password(payload.password, row["password_hash"]):
+        if not row or not await verify_password_async(payload.password, row["password_hash"]):
             raise HTTPException(400, "Mot de passe incorrect.")
         await db.execute(
             "UPDATE users SET totp_secret = '', totp_enabled = 0, totp_backup_codes = '[]', totp_last_step = 0 WHERE id = ?",
             (user["id"],),
         )
         await db.commit()
+        # K5 : rotation de session à la désactivation du 2FA.
+        new_version = await bump_token_version(user["id"])
+        set_auth_cookie(response, create_token(user["id"], user["username"], user["role"], new_version))
         await manager.broadcast_all({"type": "channels_refresh"})
         return {"ok": True, "totp_enabled": False}
     finally:
@@ -391,13 +442,19 @@ async def get_avatar(filename: str, user: dict = Depends(get_current_user)):
 
 
 @router.patch("/api/profile")
-async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_current_user)):
+async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_current_user), response: Response = None):
     display_name = payload.display_name.strip()[:40]
     bio = payload.bio.strip()[:200]
     status_val = payload.status if payload.status in VALID_STATUSES else "online"
     auto_away = max(0, min(240, int(payload.auto_away_minutes)))
     vip_ids = sorted(set(int(i) for i in payload.vip_user_ids if i != user["id"]))
     vip_json = json.dumps(vip_ids)
+    password_changed = bool(payload.new_password)
+
+    if password_changed:
+        # K8 : toute route qui vérifie un mot de passe est limitée.
+        if not check_rate_limit(f"pwd:verify:{user['id']}", 5, 60):
+            raise HTTPException(429, "Trop de tentatives. Réessaie dans une minute.")
 
     db = await db_mod.get_db()
     try:
@@ -406,7 +463,7 @@ async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_curren
                 raise HTTPException(400, "Nouveau mot de passe trop court (6 caractères minimum).")
             cur = await db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],))
             row = await cur.fetchone()
-            if not payload.current_password or not verify_password(payload.current_password, row["password_hash"]):
+            if not payload.current_password or not await verify_password_async(payload.current_password, row["password_hash"]):
                 raise HTTPException(400, "Mot de passe actuel incorrect.")
             await db.execute(
                 """
@@ -426,6 +483,11 @@ async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_curren
                 (display_name, bio, status_val, auto_away, vip_json, user["id"]),
             )
         await db.commit()
+        # K5 : après un changement de mot de passe, toutes les autres sessions sont révoquées
+        # et une session fraîche est réémise pour la requête courante.
+        if password_changed:
+            new_version = await bump_token_version(user["id"])
+            set_auth_cookie(response, create_token(user["id"], user["username"], user["role"], new_version))
     finally:
         await db.close()
 
@@ -593,7 +655,7 @@ async def delete_own_account(
         row = await cur.fetchone()
         if not row:
             raise HTTPException(404, "Utilisateur introuvable.")
-        if not verify_password(payload.password, row["password_hash"]):
+        if not await verify_password_async(payload.password, row["password_hash"]):
             raise HTTPException(401, "Mot de passe incorrect.")
         if row["totp_enabled"]:
             if not payload.totp_code or verify_totp_step(row["totp_secret"], payload.totp_code) is None:

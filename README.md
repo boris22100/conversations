@@ -1,6 +1,6 @@
 # <img src="app/static/icon.svg" alt="Conversations" width="32" align="absmiddle" /> Conversations
 
-**Conversations** (`v1.0.0`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
+**Conversations** (`v1.1.0`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
 
 ## Aperçu de l'interface
 
@@ -28,7 +28,7 @@
 ```yaml
 services:
   conversations:
-    image: ghcr.io/boris22100/conversations:1.0.0
+    image: ghcr.io/boris22100/conversations:1.1.0
     container_name: conversations
     restart: unless-stopped
     ports:
@@ -37,8 +37,11 @@ services:
       - ./data:/data
     environment:
       - DATA_DIR=/data
-      - SECRET_KEY=remplace-moi-par-une-cle-aleatoire-de-plus-de-32-caracteres
+      # SECRET_KEY : ne pas la définir. Elle est générée automatiquement dans
+      # /data/.secret_key au premier démarrage ; une valeur d'exemple est refusée.
       - COOKIE_SECURE=true
+      # IP du reverse proxy (K7) : à ajuster à ton réseau pour des rate-limits par client réel
+      # - FORWARDED_ALLOW_IPS=172.18.0.5
       - PIN_ROLE=member
       - REQUIRE_ADMIN_2FA=false
       - MAX_UPLOAD_MB=25
@@ -51,7 +54,8 @@ services:
 | Variable | Défaut | Description |
 | :--- | :--- | :--- |
 | `DATA_DIR` | `/data` | Répertoire persistant (`conversations.db`, `uploads/`, `avatars/`, clés). |
-| `SECRET_KEY` | *(auto)* | Clé JWT HS256 (min. 32 caractères). Générée dans `/data/.secret_key` si vide. |
+| `SECRET_KEY` | *(auto)* | Clé JWT HS256 (min. 32 caractères). **Ne pas la définir** : générée dans `/data/.secret_key` au premier démarrage. Les valeurs d'exemple sont refusées au démarrage. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | IPs de confiance pour `X-Forwarded-For` (uvicorn). Derrière un reverse proxy, mettre l'IP du proxy pour des rate-limits par client réel. |
 | `COOKIE_SECURE` | `true` | Attribut `Secure` sur les cookies (`false` uniquement en HTTP local). |
 | `PIN_ROLE` | `member` | Rôle autorisé à épingler (`member` ou `admin`). |
 | `REQUIRE_ADMIN_2FA` | `false` | Bloque `/api/admin/*` tant que l'admin n'a pas activé son 2FA. |
@@ -67,7 +71,8 @@ services:
 | `OIDC_PROVIDER_NAME` | `SSO / OIDC` | Libellé du bouton SSO. |
 | `OIDC_SCOPES` | `openid profile email` | Scopes OIDC demandés. |
 | `OIDC_AUTO_PROVISION` | `true` | Création automatique d'un compte local au premier login OIDC. |
-| `OIDC_AUTO_LINK` | `false` | Liaison automatique par e-mail vérifié (désactivée par défaut). |
+| `OIDC_AUTO_LINK` | `false` | Liaison automatique par e-mail vérifié, sur l'e-mail complet stocké localement uniquement (désactivée par défaut). |
+| `OIDC_AUTO_LINK_DOMAINS` | *(vide)* | Si défini (séparé par virgules) : domaine(s) autorisés pour la liaison automatique OIDC (ex. `entreprise.fr,partenaire.fr`). |
 
 ## Mise à jour (`0.6.x -> 1.0.0`)
 
@@ -90,6 +95,6 @@ docker compose pull && docker compose up -d && curl -s http://127.0.0.1:8005/hea
 
 - **Sécurité (`SECURITY.md`)** : non-root `UID 1000`, CSP stricte, 2FA TOTP anti-rejeu, OIDC durci et matrice de **120 assertions d'autorisation**.
 - **Accessibilité (`ACCESSIBILITY.md`)** : conformité **WCAG 2.1 AA / RGAA 4.1**, audit **Playwright + `axe-core`**.
-- **Tests** : `ruff`, **66 tests `pytest`**, `pip-audit`, `Trivy` et `Gitleaks`.
+- **Tests** : `ruff`, **81 tests `pytest`**, `pip-audit`, `Trivy` et `Gitleaks`.
 
 Conçu en binôme avec **Gemini** — Licence **MIT**.

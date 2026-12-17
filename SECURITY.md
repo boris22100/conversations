@@ -28,4 +28,4 @@ Ne publiez pas de vulnérabilité dans une issue publique GitHub.
 ### Protection applicative, CSP & CI/CD
 - **CSP stricte sans script inline** (`script-src 'self'`, délégation `data-action`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`.
 - **Requêtes SQL paramétrées**, échappement anti-XSS avant Markdown, cloisonnement inter-canaux (`require_channel_access`), politique `PIN_ROLE`, export **RGPD**, rétention `RETENTION_DAYS`, journal d'audit (`audit_logs`) et `/metrics` protégé par `Authorization: Bearer <METRICS_TOKEN>`.
-- **Conteneur non-root (`UID 1000`) & CI/CD** : `ruff`, **66 tests `pytest`** (matrice de **120 assertions d'autorisation par rôle** + test de migration depuis sauvegarde SQLite `v0.5.0`), `pip-audit`, Playwright + `axe-core` et scan **Trivy**.
+- **Conteneur non-root (`UID 1000`) & CI/CD** : `ruff`, **81 tests `pytest`** (matrice de **120 assertions d'autorisation par rôle** + test de migration depuis sauvegarde SQLite `v0.5.0`), `pip-audit`, Playwright + `axe-core` et scan **Trivy**.

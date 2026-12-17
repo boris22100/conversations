@@ -203,7 +203,7 @@ def test_mention_push_bypasses_busy_and_pin_rate_limit(monkeypatch):
         r_sub = busy_client.post(
             "/api/push/subscribe",
             json={
-                "endpoint": "https://push.example.invalid/sub/busytarget",
+                "endpoint": "https://updates.push.services.mozilla.com/wpush/v2/sub-busytarget",
                 "p256dh": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfEmjB-P5s",
                 "auth": "tBHItJI5svbpez7KI4CCXg",
             },

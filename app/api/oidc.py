@@ -30,6 +30,11 @@ def get_oidc_settings() -> dict:
     scopes = os.getenv("OIDC_SCOPES", "openid profile email").strip() or "openid profile email"
     auto_provision = os.getenv("OIDC_AUTO_PROVISION", "true").strip().lower() in ("1", "true", "yes", "on")
     auto_link = os.getenv("OIDC_AUTO_LINK", "false").strip().lower() in ("1", "true", "yes", "on")
+    # K2 : si défini (liste séparée par virgules), la liaison automatique n'accepte
+    # que les e-mails vérifiés de ces domaines.
+    auto_link_domains = tuple(
+        d.strip().lower() for d in os.getenv("OIDC_AUTO_LINK_DOMAINS", "").split(",") if d.strip()
+    )
     enabled = bool(issuer and client_id)
     return {
         "enabled": enabled,
@@ -41,6 +46,7 @@ def get_oidc_settings() -> dict:
         "scopes": scopes,
         "auto_provision": auto_provision,
         "auto_link": auto_link,
+        "auto_link_domains": auto_link_domains,
     }
 
 
@@ -50,6 +56,26 @@ def _resolve_redirect_uri(request: Request, cfg: dict) -> str:
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
     return f"{proto}://{host}/api/auth/oidc/callback"
+
+
+def _auto_link_email(claims: dict, cfg: dict) -> str | None:
+    """K2 : retourne l'e-mail utilisable pour la liaison automatique, ou None.
+
+    Conditions : OIDC_AUTO_LINK activé, claim email_verified True, e-mail COMPLET
+    (jamais la partie locale) et domaine autorisé si OIDC_AUTO_LINK_DOMAINS est défini.
+    """
+    if not cfg.get("auto_link") or claims.get("email_verified") is not True:
+        return None
+    verified_email = str(claims.get("email") or "").strip().lower()
+    if "@" not in verified_email:
+        return None
+    email_domain = verified_email.rsplit("@", 1)[1]
+    if not email_domain:
+        return None
+    allowed_domains = cfg.get("auto_link_domains") or ()
+    if allowed_domains and email_domain not in allowed_domains:
+        return None
+    return verified_email
 
 
 async def _fetch_oidc_metadata(issuer: str) -> dict:
@@ -235,31 +261,32 @@ async def oidc_callback(
         just_linked = False
 
         # 2. Liaison automatique UNIQUEMENT si OIDC_AUTO_LINK=true ET email_verified=True
-        if not user_row and cfg["auto_link"] and claims.get("email_verified") is True:
-            verified_email = str(claims.get("email") or "").strip().lower()
-            if "@" in verified_email:
-                local_part = re.sub(r"[^a-zA-Z0-9._-]", "_", verified_email.split("@", 1)[0])[:24]
-                u_cur = await db.execute(
-                    "SELECT id, username, role, oidc_sub FROM users WHERE LOWER(username) IN (LOWER(?), LOWER(?))",
-                    (verified_email, local_part),
+        #    K2 : correspondance sur l'e-mail complet STOCKÉ localement (username == e-mail),
+        #    jamais sur la partie locale (local-part) ; domaine restreint si
+        #    OIDC_AUTO_LINK_DOMAINS est défini.
+        verified_email = _auto_link_email(claims, cfg)
+        if not user_row and verified_email:
+            u_cur = await db.execute(
+                "SELECT id, username, role, oidc_sub FROM users WHERE LOWER(username) = ?",
+                (verified_email,),
+            )
+            matches = [r for r in await u_cur.fetchall() if not r["oidc_sub"]]
+            if len(matches) == 1:
+                existing = matches[0]
+                await db.execute("UPDATE users SET oidc_sub = ? WHERE id = ?", (sub, existing["id"]))
+                await log_audit_event(
+                    db,
+                    int(existing["id"]),
+                    existing["username"],
+                    "auth.oidc_link",
+                    target_type="user",
+                    target_id=existing["id"],
+                    details=f"Liaison SSO par email vérifié ({verified_email})",
+                    ip_address=client_ip,
                 )
-                matches = [r for r in await u_cur.fetchall() if not r["oidc_sub"]]
-                if len(matches) == 1:
-                    existing = matches[0]
-                    await db.execute("UPDATE users SET oidc_sub = ? WHERE id = ?", (sub, existing["id"]))
-                    await log_audit_event(
-                        db,
-                        int(existing["id"]),
-                        existing["username"],
-                        "auth.oidc_link",
-                        target_type="user",
-                        target_id=existing["id"],
-                        details=f"Liaison SSO par email vérifié ({verified_email})",
-                        ip_address=client_ip,
-                    )
-                    await db.commit()
-                    user_row = existing
-                    just_linked = True
+                await db.commit()
+                user_row = existing
+                just_linked = True
 
         # 3. Provisionnement automatique d'un nouveau compte si autorisé (sans jamais écraser un compte existant)
         if not user_row:
@@ -333,7 +360,14 @@ async def oidc_callback(
     finally:
         await db.close()
 
-    token = create_token(user_id, username, user_role)
+    # K5 : le jeton embarque la version de session courante du compte.
+    db = await db_mod.get_db()
+    try:
+        tv_cur = await db.execute("SELECT token_version FROM users WHERE id = ?", (user_id,))
+        tv_row = await tv_cur.fetchone()
+    finally:
+        await db.close()
+    token = create_token(user_id, username, user_role, int(tv_row["token_version"]) if tv_row else 0)
     resp = RedirectResponse(url="/", status_code=302)
     resp.delete_cookie(OIDC_STATE_COOKIE)
     set_auth_cookie(resp, token)
