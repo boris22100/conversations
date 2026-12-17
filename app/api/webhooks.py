@@ -223,27 +223,9 @@ async def delete_incoming_webhook(webhook_id: int, user: dict = Depends(require_
 
 @router.post("/api/webhooks/in/{token}")
 async def trigger_incoming_webhook(token: str, request: Request):
-    raw_body = await request.body()
-    if len(raw_body) > 65536:
-        raise HTTPException(413, "Payload webhook trop volumineux (max 64 Ko).")
-    if not raw_body.strip():
-        raise HTTPException(400, "Payload webhook vide.")
-
-    content_type = (request.headers.get("content-type") or "").lower()
-    try:
-        parsed = json.loads(raw_body.decode("utf-8"))
-    except Exception:
-        if "text/plain" in content_type:
-            parsed = raw_body.decode("utf-8", errors="replace")
-        else:
-            raise HTTPException(400, "Payload JSON invalide.")
-
-    content, custom_user, strict_len = _extract_webhook_payload(parsed)
-    if not content or (strict_len and len(content) > 4000):
-        raise HTTPException(400, "Contenu webhook vide ou trop long.")
-
     db = await db_mod.get_db()
     try:
+        # K3 : le jeton est vérifié AVANT toute lecture du corps.
         cur = await db.execute(
             "SELECT w.id, w.channel_id, w.name, w.avatar, w.created_by, c.type FROM incoming_webhooks w JOIN channels c ON c.id = w.channel_id WHERE w.token = ?",
             (token,),
@@ -251,6 +233,34 @@ async def trigger_incoming_webhook(token: str, request: Request):
         hook = await cur.fetchone()
         if not hook:
             raise HTTPException(404, "Webhook introuvable.")
+
+        # K3 : refus immédiat sur Content-Length, puis lecture en flux avec plafond strict
+        # (jamais plus de 64 Ko + 1 chunk en mémoire).
+        content_length = request.headers.get("content-length")
+        if content_length and content_length.isdigit() and int(content_length) > 65536:
+            raise HTTPException(413, "Payload webhook trop volumineux (max 64 Ko).")
+        chunks = bytearray()
+        async for chunk in request.stream():
+            chunks.extend(chunk)
+            if len(chunks) > 65536:
+                raise HTTPException(413, "Payload webhook trop volumineux (max 64 Ko).")
+        raw_body = bytes(chunks)
+
+        if not raw_body.strip():
+            raise HTTPException(400, "Payload webhook vide.")
+
+        content_type = (request.headers.get("content-type") or "").lower()
+        try:
+            parsed = json.loads(raw_body.decode("utf-8"))
+        except Exception:
+            if "text/plain" in content_type:
+                parsed = raw_body.decode("utf-8", errors="replace")
+            else:
+                raise HTTPException(400, "Payload JSON invalide.")
+
+        content, custom_user, strict_len = _extract_webhook_payload(parsed)
+        if not content or (strict_len and len(content) > 4000):
+            raise HTTPException(400, "Contenu webhook vide ou trop long.")
 
         bot_name = (custom_user or hook["name"]).strip()[:40]
         cur = await db.execute(

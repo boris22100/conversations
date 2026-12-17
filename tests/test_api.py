@@ -963,7 +963,7 @@ def test_v070_channel_mute_media_gallery_pin_role_and_author_search(monkeypatch,
 
         assert client.post(
             "/api/push/subscribe",
-            json={"endpoint": "https://push.example/alice", "p256dh": "key1", "auth": "auth1"},
+            json={"endpoint": "https://fcm.googleapis.com/fcm/send/alice", "p256dh": "key1", "auth": "auth1"},
         ).status_code == 200
         mute_res = client.post(f"/api/channels/{gen_id}/mute", json={"muted": True})
         assert mute_res.status_code == 200

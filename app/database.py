@@ -6,7 +6,7 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
@@ -43,6 +43,13 @@ COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
         "Colonne sourdine par canal sur channel_reads",
         [
             ("channel_reads", "muted", "muted INTEGER NOT NULL DEFAULT 0"),
+        ],
+    ),
+    (
+        5,
+        "Colonne token_version sur users (révocation immédiate des sessions, K5)",
+        [
+            ("users", "token_version", "token_version INTEGER NOT NULL DEFAULT 0"),
         ],
     ),
 ]

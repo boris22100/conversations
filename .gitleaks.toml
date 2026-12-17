@@ -8,6 +8,7 @@ description = "Faux positifs connus (exemples documentaires et fixtures de tests
 paths = [
   '''^README\.md$''',
   '''^tests/test_security\.py$''',
+  '''^tests/test_v110_security\.py$''',
 ]
 regexes = [
   '''remplace-moi-par-une-cle-aleatoire-de-plus-de-32-caracteres''',

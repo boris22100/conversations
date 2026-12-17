@@ -10,8 +10,13 @@ services:
       - DATA_DIR=/data
       - COOKIE_SECURE=true
       - MAX_UPLOAD_MB=25
-      # Optionnel : généré automatiquement dans /data/.secret_key si omis
-      # - SECRET_KEY=change-moi-par-une-cle-aleatoire
+      # K7 : IP du reverse proxy qui transmet X-Forwarded-For, pour que les
+      # rate-limits soient par client réel et non par IP du proxy.
+      # `*` si le proxy est en réseau dynamique (moins strict).
+      # - FORWARDED_ALLOW_IPS=172.18.0.5
+      # SECRET_KEY : ne PAS la définir — elle est générée automatiquement
+      # dans /data/.secret_key au premier démarrage (une valeur d'exemple
+      # est refusée au démarrage).
     volumes:
       - ./data:/data
     networks:

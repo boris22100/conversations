@@ -56,7 +56,11 @@ def _send_single_push(sub_info: dict, payload_str: str, priv_path: str) -> bool:
             subscription_info=sub_info,
             data=payload_str,
             vapid_private_key=priv_path,
-            vapid_claims=VAPID_CLAIMS,
+            # K9 : copie par appel — pywebpush modifie les claims (aud) ; un dict
+            # partagé polluerait les envois suivants vers d'autres services push.
+            vapid_claims=dict(VAPID_CLAIMS),
+            # K4 : délai maximal par requête sortante.
+            timeout=10.0,
             ttl=3600,
         )
         return True
@@ -144,7 +148,12 @@ async def dispatch_web_push(
             "endpoint": s["endpoint"],
             "keys": {"p256dh": s["p256dh"], "auth": s["auth"]},
         }
-        ok = await asyncio.to_thread(_send_single_push, sub_info, payload_str, priv_path)
+        try:
+            ok = await asyncio.wait_for(
+                asyncio.to_thread(_send_single_push, sub_info, payload_str, priv_path), timeout=15.0
+            )
+        except asyncio.TimeoutError:
+            ok = True  # service push trop lent : on ne purge pas l'abonnement
         if not ok:
             expired_ids.append(s["id"])
 

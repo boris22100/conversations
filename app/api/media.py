@@ -2,6 +2,7 @@ import asyncio
 import os
 from pathlib import Path
 import secrets
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -49,8 +50,33 @@ async def vapid_public_key(user: dict = Depends(get_current_user)):
     return {"public_key": get_vapid_public_key()}
 
 
+# K4 : seuls les services push publics connus sont acceptés (pas d'URL interne arbitraire).
+_KNOWN_PUSH_HOSTS = (
+    "fcm.googleapis.com",
+    "updates.push.services.mozilla.com",
+    "push.services.mozilla.com",
+    "web.push.apple.com",
+    "push.apple.com",
+    "notify.windows.com",
+    "web.push.microsoft.com",
+)
+
+
+def _is_known_push_endpoint(endpoint: str) -> bool:
+    try:
+        parsed = urlparse(endpoint)
+    except Exception:
+        return False
+    if parsed.scheme != "https":
+        return False
+    host = (parsed.hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in _KNOWN_PUSH_HOSTS)
+
+
 @router.post("/api/push/subscribe")
 async def push_subscribe(payload: PushSubscriptionPayload, user: dict = Depends(get_current_user)):
+    if not _is_known_push_endpoint(payload.endpoint):
+        raise HTTPException(400, "Endpoint de push non autorisé (service push public HTTPS requis).")
     db = await db_mod.get_db()
     try:
         await db.execute(

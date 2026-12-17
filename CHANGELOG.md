@@ -2,11 +2,38 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.1.0] - Durcissement sécurité (audit externe K1-K9)
+
+### Sécurité — P0/P1
+- **K1 (SECRET_KEY d'exemple)** : toute valeur de secret copiée depuis la documentation est désormais **refusée au démarrage** (`SECRET_KEY`, `METRICS_TOKEN`, `OIDC_CLIENT_SECRET`) — l'exemple `SECRET_KEY` a été retiré du README et du compose (la clé reste auto-générée dans `/data/.secret_key`). Le décodage JWT exige maintenant les claims `exp` et `sub`.
+- **K2 (liaison OIDC)** : avec `OIDC_AUTO_LINK=true`, la liaison ne se fait que sur un **e-mail complet stocké localement** et vérifié (jamais sur la partie locale), avec restriction optionnelle par domaine via `OIDC_AUTO_LINK_DOMAINS`.
+- **K3 (webhook entrant)** : le jeton est vérifié **avant** toute lecture du corps ; refus immédiat sur `Content-Length` > 64 Ko puis lecture en flux avec plafond strict (plus de lecture mémoire non bornée avant authentification).
+- **K4 (Web Push)** : les endpoints d'abonnement push sont restreints aux **services push publics connus en HTTPS** (FCM, Mozilla, Apple, Microsoft), avec `timeout=10` par requête sortante et plafond de latence 15 s.
+- **K5 (révocation de sessions)** : nouvelle colonne `users.token_version` (schéma v5) embarquée dans le JWT (`tver`) et vérifiée dans `get_current_user` **et** `/ws` (à la connexion + revalidation toutes les 5 min sur les sockets longues). Incrémentée au logout, au changement de mot de passe et à l'activation/désactivation du 2FA — les autres sessions sont immédiatement révoquées.
+
+### Sécurité — P2
+- **K6 (rate-limit login)** : ne compte **que les échecs**, par couple (IP, utilisateur), fenêtre 5 min, avec délai progressif (0,5 s → 4 s) ; les connexions réussies ne sont jamais comptées (pas de blocage de compte légitime) et un plafond d'échecs par IP reste en garde-fou DoS.
+- **K7 (proxy)** : `--forwarded-allow-ips` configurable via `FORWARDED_ALLOW_IPS` (défaut `127.0.0.1`) pour des rate-limits par client réel derrière le reverse proxy recommandé.
+- **K8 (bcrypt)** : hachage vérifié hors de la boucle asyncio (`asyncio.to_thread`) sur toutes les routes qui vérifient un mot de passe, avec rate-limit dédié (`/api/profile/2fa/disable`, `PATCH /api/profile`) ; temps de réponse égalisé quand le compte n'existe pas (anti-énumération).
+- **K9 (VAPID)** : copie des claims par appel (`dict(VAPID_CLAIMS)`) — la mutation `aud` de pywebpush ne pollue plus les envois suivants.
+- **Commun #3 (CSRF)** : contrôle `Sec-Fetch-Site` / `Origin` sur toute requête de modification authentifiée par cookie (complément à `SameSite=Lax` qui laisse passer les sous-domaines voisins). Exemptions : webhooks entrants (auth par jeton) et callback OIDC.
+- **Commun #4** : refus au démarrage des secrets d'exemple (voir K1).
+- **COOKIE_SECURE** : `true` par défaut dans le code (aligné sur la doc). Une instance volontairement en HTTP clair doit poser explicitement `COOKIE_SECURE=false`.
+
+### Qualité & Chaîne d'approvisionnement
+- **Versions Python figées** (`requirements.txt` en `==`) : builds Docker reproductibles, Pillow inclus.
+- **CI** : actions GitHub épinglées par SHA, `permissions: contents: read` par défaut (`packages: write` limité au job Docker), job **Gitleaks** réel (annoncé mais absent auparavant).
+- **Tests** : 81 tests (15 nouvelles régressions K1-K9 + CSRF + secrets d'exemple).
+
+### Notes de mise à jour
+- Migration schéma SQLite `v4 → v5` automatique au démarrage (`users.token_version`), sans action requise ; les sessions existantes restent valides.
+- Si ton instance tourne en HTTP clair (déconseillé), définis explicitement `COOKIE_SECURE=false` sous peine de voir les navigateurs refuser le cookie.
+
 ## [1.0.0] - 2026-12-03
 
 ### Release Majeure (Stable)
 - **Contrat de stabilité & Production** : Gel de l'API REST, du protocole WebSocket et du schéma SQLite `v4` (`PRAGMA user_version`) pour une architecture mono-conteneur légère et souveraine.
-- **Sécurité & Contrôle d'accès** : Validation continue via 66 tests automatisés (matrice paramétrée de 120 assertions d'autorisation par rôle), 2FA TOTP anti-rejeu, SSO OIDC PKCE (`S256`) et CSP stricte.
+- **Sécurité & Contrôle d'accès** : Validation continue via 81 tests automatisés (matrice paramétrée de 120 assertions d'autorisation par rôle), 2FA TOTP anti-rejeu, SSO OIDC PKCE (`S256`) et CSP stricte.
 - **Accessibilité & Expérience** : Conformité WCAG 2.1 AA / RGAA 4.1 validée par Playwright + `axe-core`, file d'attente hors-ligne (*Outbox*), sourdine par canal, badge PWA natif et galerie média.
 
 ## [0.8.1] - 2026-12-03

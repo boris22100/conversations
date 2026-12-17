@@ -58,6 +58,21 @@ def check_rate_limit(key: str, max_calls: int, window_sec: float) -> bool:
     return True
 
 
+def record_rate_event(key: str, window_sec: float) -> int:
+    """Enregistre un événement (ex. échec de connexion) et renvoie le total courant."""
+    now = time.monotonic()
+    bucket = [t for t in _RATE_BUCKETS.get(key, ()) if now - t < window_sec]
+    bucket.append(now)
+    _RATE_BUCKETS[key] = bucket
+    _RATE_BUCKET_EXPIRY[key] = now + window_sec
+    return len(bucket)
+
+
+def clear_rate_key(key: str) -> None:
+    _RATE_BUCKETS.pop(key, None)
+    _RATE_BUCKET_EXPIRY.pop(key, None)
+
+
 def get_dir_size(path: str) -> int:
     total = 0
     if not os.path.exists(path):

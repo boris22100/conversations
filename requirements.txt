@@ -1,11 +1,13 @@
-fastapi>=0.115.6
-starlette>=1.3.1
-uvicorn[standard]>=0.34.0
-aiosqlite>=0.20.0
-PyJWT>=2.15.0
-bcrypt>=4.2.1
-python-multipart>=0.0.31
-httpx>=0.28.1
-pywebpush>=2.0.1
-cryptography>=50.0.0
-Pillow>=11.0.0
+# Dépendances d'exécution — versions figées (reproductibilité des builds Docker).
+# Mise à jour : bump la version, lance la suite de tests et `pip-audit`, puis commit.
+fastapi==0.168.2
+starlette==1.10.0
+uvicorn[standard]==0.58.0
+aiosqlite==0.22.1
+PyJWT==2.15.1
+bcrypt==5.1.0
+python-multipart==0.0.36
+httpx==0.29.0
+pywebpush==2.5.0
+cryptography==51.0.1
+Pillow==13.0.0
