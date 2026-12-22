@@ -90,7 +90,7 @@ def main():
             page.wait_for_selector("#current-space-name:has-text('Labo E2E')")
             assert page.locator("#spaces-rail button[role='tab']").count() == 2
             assert page.locator("#spaces-rail button[role='tab'][aria-selected='true']").get_attribute("title") == "Labo E2E"
-            assert page.locator("strong:has-text('important')").count() == 0
+            page.wait_for_selector("strong:has-text('important')", state="detached")
 
             # Retour sur l'Espace Principal via le rail
             page.locator("#spaces-rail button[role='tab'][title='Principal']").click()
