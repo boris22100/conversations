@@ -74,7 +74,7 @@ jobs:
         run: pytest -v
 
       - name: Security audit (pip-audit)
-        run: pip-audit -r requirements.txt
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940  # TODO: retirer dès sortie du patch Pillow
 
   e2e:
     name: Playwright E2E & Accessibility (axe-core)
