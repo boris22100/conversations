@@ -80,6 +80,23 @@ def main():
             page.wait_for_selector("strong:has-text('important')")
             page.wait_for_selector("code:has-text('systemctl status')")
 
+            # 3b. Espaces (v1.2.0) : création d'un second Espace, isolation et basculement via le rail
+            page.click("#btn-space-modal")
+            page.wait_for_selector("#space-modal:not(.hidden)")
+            page.fill("#new-space-name", "Labo E2E")
+            page.fill("#new-space-desc", "Espace isolé de test")
+            page.click("#create-space-form button[type='submit']")
+            page.wait_for_selector("#space-modal.hidden")
+            page.wait_for_function("document.querySelector('#current-space-name')?.textContent?.trim() === 'Labo E2E'")
+            assert page.locator("#spaces-rail button[role='tab']").count() == 2
+            assert page.locator("#spaces-rail button[role='tab'][aria-selected='true']").get_attribute("title") == "Labo E2E"
+            assert page.locator("strong:has-text('important')").count() == 0
+
+            # Retour sur l'Espace Principal via le rail
+            page.locator("#spaces-rail button[role='tab'][title='Principal']").click()
+            page.wait_for_function("document.querySelector('#current-space-name')?.textContent?.trim() === 'Principal'")
+            page.wait_for_selector("strong:has-text('important')")
+
             # 4. Citation accessible au clavier (focus sans survol) + autocomplétion @mention
             first_msg = page.locator("[data-msg-id]").first
             reply_btn = first_msg.locator("button[title='Répondre']")
