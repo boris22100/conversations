@@ -2,6 +2,11 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.2.2] - 2026-12-22
+
+### Correctifs — Cache HTTP & Sessions
+- **En-têtes `Cache-Control`** : ajout de `Cache-Control: no-store` sur `/api/*` et `Cache-Control: no-cache` sur `/` dans `security_headers_middleware` afin d'empêcher la mise en cache navigateur/proxy des réponses d'authentification (`/api/auth/me`) et d'anciennes versions de `index.html`.
+
 ## [1.2.1] - 2026-12-22
 
 ### Améliorations — Administration & Invitations multi-Espaces
