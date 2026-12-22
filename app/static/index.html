@@ -8,7 +8,7 @@
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <meta name="theme-color" content="#0e161f" />
-  <link rel="stylesheet" href="/static/styles.css?v=1.2.0" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.2.1" />
 </head>
 <body class="h-full overflow-hidden font-sans antialiased">
 
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v1.2.0</span>
+            <span class="text-xs font-mono text-muted">v1.2.1</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -79,7 +79,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5 truncate">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v1.2.0</span>
+            <span class="text-[11px] font-mono text-muted">v1.2.1</span>
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -88,7 +88,7 @@
         </div>
       </div>
 
-      <!-- Barre d'Espaces (v1.2.0) -->
+      <!-- Barre d'Espaces (v1.2.1) -->
       <div class="px-3 py-2 border-b border-theme bg-surface/40">
         <div class="flex items-center justify-between mb-1.5">
           <span id="current-space-name" class="text-[11px] font-semibold uppercase tracking-wider text-muted truncate">Espace</span>
@@ -430,14 +430,16 @@
         </div>
 
         <div id="admin-panel-invites" class="admin-panel hidden space-y-3">
-          <form id="invite-form" class="flex gap-2">
+          <form id="invite-form" class="flex flex-wrap gap-2">
+            <label for="inv-space" class="sr-only">Espace cible</label>
+            <select id="inv-space" class="flex-1 min-w-[140px] bg-input border border-theme rounded-xl px-3 py-1.5 text-sm"></select>
             <label for="inv-uses" class="sr-only">Utilisations max</label>
-            <input id="inv-uses" type="number" min="0" value="1" class="w-24 bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
+            <input id="inv-uses" type="number" min="0" value="1" class="w-20 bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
             <label for="inv-hours" class="sr-only">Durée en heures</label>
-            <input id="inv-hours" type="number" min="0" value="48" class="w-24 bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
-            <button type="submit" class="flex-1 btn-accent rounded-xl text-xs font-medium">Générer un lien</button>
+            <input id="inv-hours" type="number" min="0" value="48" class="w-20 bg-input border border-theme rounded-xl px-3 py-1.5 text-sm" />
+            <button type="submit" class="px-4 py-1.5 btn-accent rounded-xl text-xs font-medium shrink-0">Générer un lien</button>
           </form>
-          <p class="text-[11px] text-muted">Champ 1 : utilisations max (0 = illimité) • Champ 2 : durée en heures (0 = sans expiration)</p>
+          <p class="text-[11px] text-muted">Espace cible • Utilisations max (0 = illimité) • Durée en heures (0 = sans expiration)</p>
           <div id="invites-list" class="space-y-2 text-sm"></div>
         </div>
 
@@ -580,6 +582,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=1.2.0"></script>
+  <script src="/static/app.js?v=1.2.1"></script>
 </body>
 </html>

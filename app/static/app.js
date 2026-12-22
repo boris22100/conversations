@@ -1422,13 +1422,28 @@ async function loadAdminData() {
     memList.appendChild(div);
   });
 
+  const invSpaceSel = $("inv-space");
+  if (invSpaceSel) {
+    const prevVal = invSpaceSel.value || String(state.currentSpaceId || 1);
+    invSpaceSel.innerHTML = state.spaces
+      .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+      .join("");
+    if (state.spaces.some((s) => String(s.id) === prevVal)) {
+      invSpaceSel.value = prevVal;
+    } else if (state.currentSpaceId) {
+      invSpaceSel.value = String(state.currentSpaceId);
+    }
+  }
+
+  const spaceNames = Object.fromEntries(state.spaces.map((s) => [s.id, s.name]));
   const invList = $("invites-list");
   invList.innerHTML = invites.length ? "" : `<p class="text-muted text-xs">Aucune invitation active.</p>`;
   invites.forEach((inv) => {
     const url = `${location.origin}/?invite=${inv.code}`;
+    const spLabel = spaceNames[inv.space_id || 1] || `Espace #${inv.space_id || 1}`;
     const div = document.createElement("div");
     div.className = "flex items-center justify-between gap-2 bg-input border border-theme rounded-xl p-3";
-    div.innerHTML = `<div class="truncate"><div class="font-mono text-xs text-accent truncate">${url}</div><div class="text-[11px] text-muted">Utilisations : ${inv.uses}/${inv.max_uses || "∞"}</div></div><div class="flex gap-1.5 shrink-0"><button class="copy-btn px-2.5 py-1 text-xs bg-elevated rounded-lg">Copier</button><button class="del-btn px-2.5 py-1 text-xs bg-rose-500/15 text-rose-400 rounded-lg">Suppr.</button></div>`;
+    div.innerHTML = `<div class="truncate"><div class="font-mono text-xs text-accent truncate">${url}</div><div class="text-[11px] text-muted">Espace : <strong>${escapeHtml(spLabel)}</strong> • Utilisations : ${inv.uses}/${inv.max_uses || "∞"}</div></div><div class="flex gap-1.5 shrink-0"><button class="copy-btn px-2.5 py-1 text-xs bg-elevated rounded-lg">Copier</button><button class="del-btn px-2.5 py-1 text-xs bg-rose-500/15 text-rose-400 rounded-lg">Suppr.</button></div>`;
     div.querySelector(".copy-btn").onclick = () => navigator.clipboard.writeText(url);
     div.querySelector(".del-btn").onclick = async () => { await api(`/api/invites/${inv.code}`, { method: "DELETE" }); loadAdminData(); };
     invList.appendChild(div);
@@ -1503,7 +1518,7 @@ async function loadAdminData() {
 
 $("btn-admin").onclick = () => { $("modal-admin").classList.remove("hidden"); loadAdminData(); };
 $("close-admin-modal").onclick = () => $("modal-admin").classList.add("hidden");
-$("invite-form").onsubmit = async (e) => { e.preventDefault(); await api("/api/invites", { method: "POST", body: JSON.stringify({ max_uses: Number($("inv-uses").value), expires_hours: Number($("inv-hours").value) }) }); loadAdminData(); };
+$("invite-form").onsubmit = async (e) => { e.preventDefault(); await api("/api/invites", { method: "POST", body: JSON.stringify({ space_id: Number($("inv-space")?.value || state.currentSpaceId || 1), max_uses: Number($("inv-uses").value), expires_hours: Number($("inv-hours").value) }) }); loadAdminData(); };
 $("jitsi-form").onsubmit = async (e) => { e.preventDefault(); await api("/api/admin/settings", { method: "PUT", body: JSON.stringify({ jitsi_url: $("jitsi-url-input").value }) }); $("jitsi-saved").classList.remove("hidden"); setTimeout(() => $("jitsi-saved").classList.add("hidden"), 2000); };
 $("wh-in-form").onsubmit = async (e) => { e.preventDefault(); await api("/api/admin/webhooks/incoming", { method: "POST", body: JSON.stringify({ name: $("wh-in-name").value, channel_id: Number($("wh-in-channel").value) }) }); $("wh-in-name").value = ""; loadAdminData(); };
 $("wh-out-form").onsubmit = async (e) => {

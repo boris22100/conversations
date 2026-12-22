@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.2.1] - 2026-12-22
+
+### Améliorations — Administration & Invitations multi-Espaces
+- **Sélecteur d'Espace (Admin)** : ajout d'un sélecteur d'Espace cible directement dans le formulaire de création d'invitations du panneau Administration (pré-sélectionné sur l'Espace actif).
+- **Lisibilité des invitations** : affichage du nom de l'Espace rattaché sur chaque lien d'invitation actif dans la liste Admin.
+- **Tests E2E** : ajout du scénario Playwright validant la création d'un second Espace, son isolation et le basculement via le rail latéral.
+
 ## [1.2.0] - 2026-12-22
 
 ### Nouveautés — Espaces isolés (*Spaces*)
