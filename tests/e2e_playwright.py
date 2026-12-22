@@ -70,6 +70,7 @@ def main():
             page.click("#auth-submit")
 
             page.wait_for_selector("#app-view:not(.hidden)")
+            page.wait_for_selector("#channels-list button[aria-current='page']")
             assert page.inner_text("#current-channel-name").strip() == "général"
             assert page.locator("#channels-list button[aria-current='page']").count() == 1
 
