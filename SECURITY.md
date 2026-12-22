@@ -29,3 +29,11 @@ Ne publiez pas de vulnérabilité dans une issue publique GitHub.
 - **CSP stricte sans script inline** (`script-src 'self'`, délégation `data-action`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`.
 - **Requêtes SQL paramétrées**, échappement anti-XSS avant Markdown, cloisonnement inter-canaux (`require_channel_access`), politique `PIN_ROLE`, export **RGPD**, rétention `RETENTION_DAYS`, journal d'audit (`audit_logs`) et `/metrics` protégé par `Authorization: Bearer <METRICS_TOKEN>`.
 - **Conteneur non-root (`UID 1000`) & CI/CD** : `ruff`, **81 tests `pytest`** (matrice de **120 assertions d'autorisation par rôle** + test de migration depuis sauvegarde SQLite `v0.5.0`), `pip-audit`, Playwright + `axe-core` et scan **Trivy**.
+
+## Exceptions temporaires d'audit CI (`pip-audit`)
+
+| CVE | Paquet | Statut upstream | Date d'ajout | Mesures d'atténuation en place |
+| :--- | :--- | :--- | :--- | :--- |
+| `CVE-2026-137940` | `pillow==13.0.0` | Aucun correctif publié sur PyPI (`13.0.0` = dernière version) | 2026-12-22 | Traitement Pillow limité aux avatars sur routes authentifiées, taille plafonnée à 5 Mo (`MAX_AVATAR_BYTES`), limite anti-bombe `Image.MAX_IMAGE_PIXELS = 20_000_000` et ré-encodage systématique en WebP 256×256. |
+
+> **Suivi** : l'option `--ignore-vuln CVE-2026-137940` dans `.github/workflows/docker.yml` sera retirée dès la publication d'une version corrigée de Pillow sur PyPI.
