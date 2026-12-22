@@ -87,14 +87,14 @@ def main():
             page.fill("#new-space-desc", "Espace isolé de test")
             page.click("#create-space-form button[type='submit']")
             page.wait_for_selector("#space-modal", state="hidden")
-            page.wait_for_function("document.querySelector('#current-space-name')?.textContent?.trim() === 'Labo E2E'")
+            page.wait_for_selector("#current-space-name:has-text('Labo E2E')")
             assert page.locator("#spaces-rail button[role='tab']").count() == 2
             assert page.locator("#spaces-rail button[role='tab'][aria-selected='true']").get_attribute("title") == "Labo E2E"
             assert page.locator("strong:has-text('important')").count() == 0
 
             # Retour sur l'Espace Principal via le rail
             page.locator("#spaces-rail button[role='tab'][title='Principal']").click()
-            page.wait_for_function("document.querySelector('#current-space-name')?.textContent?.trim() === 'Principal'")
+            page.wait_for_selector("#current-space-name:has-text('Principal')")
             page.wait_for_selector("strong:has-text('important')")
 
             # 4. Citation accessible au clavier (focus sans survol) + autocomplétion @mention
