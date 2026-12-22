@@ -2241,6 +2241,13 @@ function renderSpacesRail() {
   const activeSpace = state.spaces.find((s) => s.id === state.currentSpaceId);
   if (titleEl && activeSpace) titleEl.textContent = activeSpace.name;
 
+  const settingsBtn = $("btn-space-settings");
+  if (settingsBtn && activeSpace) {
+    const spRole = activeSpace.my_role || activeSpace.role;
+    const canManage = state.user?.role === "admin" || spRole === "owner" || spRole === "admin";
+    settingsBtn.classList.toggle("hidden", !canManage);
+  }
+
   state.spaces.forEach((sp) => {
     const isActive = sp.id === state.currentSpaceId;
     const btn = document.createElement("button");
@@ -2248,11 +2255,11 @@ function renderSpacesRail() {
     btn.setAttribute("role", "tab");
     btn.setAttribute("aria-selected", isActive ? "true" : "false");
     btn.title = sp.name;
-    btn.className = `relative shrink-0 h-8 min-w-8 px-2 rounded-xl text-xs font-bold border transition flex items-center justify-center ${
+    const hasIcon = Boolean(sp.icon && sp.icon.trim());
+    btn.className = `relative shrink-0 h-11 min-w-11 px-2.5 rounded-2xl ${hasIcon ? "text-xl leading-none" : "text-sm font-bold"} border transition flex items-center justify-center ${
       isActive ? "btn-accent border-transparent shadow-sm" : "bg-elevated/80 border-theme text-muted hover:opacity-90"
     }`;
-    const initials = (sp.icon || sp.name.slice(0, 2)).toUpperCase();
-    btn.textContent = initials;
+    btn.textContent = hasIcon ? sp.icon.trim() : sp.name.slice(0, 2).toUpperCase();
     if (!isActive && sp.unread_count > 0) {
       const badge = document.createElement("span");
       badge.className = "absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] flex items-center justify-center";
@@ -2323,7 +2330,7 @@ function renderSpacesRail() {
     try {
       const sp = await api("/api/spaces", {
         method: "POST",
-        body: JSON.stringify({ name, description }),
+        body: JSON.stringify({ name, description, icon: ($("new-space-icon")?.value || "").trim() }),
       });
       $("new-space-name").value = "";
       $("new-space-desc").value = "";
@@ -2336,4 +2343,159 @@ function renderSpacesRail() {
       showErr(err.message || "Création d'espace refusée.");
     }
   };
+})();
+
+(function initSpaceSettingsModal() {
+  const modal = $("space-settings-modal");
+  const btnOpen = $("btn-space-settings");
+  const btnClose = $("btn-close-space-settings");
+  const msgEl = $("space-settings-msg");
+  if (!modal || !btnOpen) return;
+
+  const showMsg = (text, isErr = false) => {
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.className = `text-xs ${isErr ? "text-rose-400" : "text-emerald-400"}`;
+    msgEl.classList.remove("hidden");
+  };
+  const clearMsg = () => msgEl && msgEl.classList.add("hidden");
+
+  async function loadMembers(spaceId) {
+    const listEl = $("space-members-list");
+    if (!listEl) return;
+    const members = await api(`/api/spaces/${spaceId}/members`);
+    listEl.innerHTML = "";
+    members.forEach((m) => {
+      const row = document.createElement("div");
+      row.className = "flex items-center justify-between gap-2 bg-elevated border border-theme rounded-xl px-3 py-2";
+      const isOwner = m.space_role === "owner";
+      const isSelf = m.id === state.user?.id;
+      row.innerHTML = `
+        <div class="truncate">
+          <span class="font-medium">${escapeHtml(m.display_name)}</span>
+          <span class="text-muted">@${escapeHtml(m.username)}</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${
+            isOwner
+              ? `<span class="px-2 py-0.5 rounded-lg bg-accent/15 text-accent text-[11px] font-semibold">Owner</span>`
+              : `<select class="role-sel px-2 py-1 rounded-lg bg-input border border-theme text-[11px]" ${isSelf ? "disabled" : ""}>
+                  <option value="member" ${m.space_role === "member" ? "selected" : ""}>Membre</option>
+                  <option value="admin" ${m.space_role === "admin" ? "selected" : ""}>Admin</option>
+                </select>
+                ${isSelf ? "" : `<button type="button" class="rm-btn px-2 py-1 rounded-lg bg-rose-500/15 text-rose-400 text-[11px]">Retirer</button>`}`
+          }
+        </div>`;
+      const sel = row.querySelector(".role-sel");
+      if (sel) {
+        sel.onchange = async () => {
+          try {
+            await api(`/api/spaces/${spaceId}/members/${m.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ role: sel.value }),
+            });
+            showMsg(`Rôle de @${m.username} mis à jour.`);
+          } catch (err) {
+            showMsg(err.message || "Erreur lors du changement de rôle.", true);
+            await loadMembers(spaceId);
+          }
+        };
+      }
+      const rmBtn = row.querySelector(".rm-btn");
+      if (rmBtn) {
+        rmBtn.onclick = async () => {
+          if (!confirm(`Retirer @${m.username} de cet espace ?`)) return;
+          try {
+            await api(`/api/spaces/${spaceId}/members/${m.id}`, { method: "DELETE" });
+            showMsg(`@${m.username} retiré de l'espace.`);
+            await loadMembers(spaceId);
+          } catch (err) {
+            showMsg(err.message || "Impossible de retirer ce membre.", true);
+          }
+        };
+      }
+      listEl.appendChild(row);
+    });
+  }
+
+  btnOpen.onclick = async () => {
+    const sp = state.spaces.find((s) => s.id === state.currentSpaceId);
+    if (!sp) return;
+    clearMsg();
+    $("edit-space-icon").value = sp.icon || "";
+    $("edit-space-name").value = sp.name || "";
+    $("edit-space-desc").value = sp.description || "";
+    const danger = $("space-danger-zone");
+    if (danger) danger.classList.toggle("hidden", sp.id === 1);
+    modal.classList.remove("hidden");
+    await loadMembers(sp.id);
+  };
+
+  if (btnClose) btnClose.onclick = () => modal.classList.add("hidden");
+
+  const editForm = $("edit-space-form");
+  if (editForm) {
+    editForm.onsubmit = async (e) => {
+      e.preventDefault();
+      clearMsg();
+      const spId = state.currentSpaceId;
+      try {
+        await api(`/api/spaces/${spId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: $("edit-space-name").value.trim(),
+            icon: $("edit-space-icon").value.trim(),
+            description: $("edit-space-desc").value.trim(),
+          }),
+        });
+        await refreshData();
+        showMsg("Espace mis à jour.");
+      } catch (err) {
+        showMsg(err.message || "Erreur lors de la mise à jour.", true);
+      }
+    };
+  }
+
+  const addForm = $("add-space-member-form");
+  if (addForm) {
+    addForm.onsubmit = async (e) => {
+      e.preventDefault();
+      clearMsg();
+      const spId = state.currentSpaceId;
+      const username = $("add-space-member-username").value.trim();
+      const role = $("add-space-member-role").value;
+      if (!username) return;
+      try {
+        await api(`/api/spaces/${spId}/members`, {
+          method: "POST",
+          body: JSON.stringify({ username, role }),
+        });
+        $("add-space-member-username").value = "";
+        showMsg(`@${username} ajouté à l'espace.`);
+        await loadMembers(spId);
+      } catch (err) {
+        showMsg(err.message || "Impossible d'ajouter cet utilisateur.", true);
+      }
+    };
+  }
+
+  const delBtn = $("btn-delete-space");
+  if (delBtn) {
+    delBtn.onclick = async () => {
+      const sp = state.spaces.find((s) => s.id === state.currentSpaceId);
+      if (!sp || sp.id === 1) return;
+      if (!confirm(`Supprimer définitivement l'espace "${sp.name}" et tous ses canaux ?`)) return;
+      try {
+        await api(`/api/spaces/${sp.id}`, { method: "DELETE" });
+        modal.classList.add("hidden");
+        state.currentSpaceId = 1;
+        state.currentChannel = null;
+        await refreshData();
+        const firstPub = state.channels.find((c) => c.type !== "dm") || state.channels[0];
+        if (firstPub) await selectChannel(firstPub);
+      } catch (err) {
+        showMsg(err.message || "Impossible de supprimer cet espace.", true);
+      }
+    };
+  }
 })();

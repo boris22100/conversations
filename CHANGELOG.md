@@ -2,6 +2,14 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.2.3] - 2026-12-22
+
+### Nouveautés — Personnalisation & Administration des Espaces
+- **Icônes d'Espaces personnalisables** : choix d'un emoji (ou texte court) à la création et en édition d'un Espace, avec boutons du rail agrandis (`h-11 min-w-11`, `text-xl`) pour une meilleure lisibilité.
+- **Paramètres de l'Espace (modale ⚙)** : accessible aux `owner` et `admin` de l'Espace (ainsi qu'aux admins globaux) pour modifier nom, icône et description.
+- **Gestion des membres par Espace** : ajout direct d'un utilisateur existant (`POST /api/spaces/{space_id}/members`), changement de rôle (`member` ↔ `admin`) et retrait d'un membre sans supprimer son compte global.
+- **Suppression d'un Espace** : bouton de suppression avec confirmation explicite (protégé sur l'Espace `Principal`).
+
 ## [1.2.2] - 2026-12-22
 
 ### Correctifs — Cache HTTP & Sessions

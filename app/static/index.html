@@ -8,7 +8,7 @@
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <meta name="theme-color" content="#0e161f" />
-  <link rel="stylesheet" href="/static/styles.css?v=1.2.2" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.2.3" />
 </head>
 <body class="h-full overflow-hidden font-sans antialiased">
 
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v1.2.2</span>
+            <span class="text-xs font-mono text-muted">v1.2.3</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -79,7 +79,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5 truncate">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v1.2.2</span>
+            <span class="text-[11px] font-mono text-muted">v1.2.3</span>
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -88,11 +88,14 @@
         </div>
       </div>
 
-      <!-- Barre d'Espaces (v1.2.2) -->
+      <!-- Barre d'Espaces (v1.2.3) -->
       <div class="px-3 py-2 border-b border-theme bg-surface/40">
         <div class="flex items-center justify-between mb-1.5">
           <span id="current-space-name" class="text-[11px] font-semibold uppercase tracking-wider text-muted truncate">Espace</span>
-          <button type="button" id="btn-space-modal" aria-label="Créer ou rejoindre un espace" title="Créer ou rejoindre un espace" class="w-5 h-5 flex items-center justify-center rounded-md item-hover text-muted hover:text-accent text-sm leading-none transition">+</button>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" id="btn-space-settings" aria-label="Paramètres de l'espace" title="Paramètres de l'espace" class="hidden w-5 h-5 flex items-center justify-center rounded-md item-hover text-muted hover:text-accent text-xs leading-none transition">⚙</button>
+            <button type="button" id="btn-space-modal" aria-label="Créer ou rejoindre un espace" title="Créer ou rejoindre un espace" class="w-5 h-5 flex items-center justify-center rounded-md item-hover text-muted hover:text-accent text-sm leading-none transition">+</button>
+          </div>
         </div>
         <div id="spaces-rail" role="tablist" aria-label="Vos espaces" class="flex items-center gap-1.5 overflow-x-auto pb-0.5"></div>
       </div>
@@ -573,7 +576,10 @@
       <div class="border-t border-theme pt-3">
         <form id="create-space-form" class="space-y-2.5">
           <label for="new-space-name" class="block text-xs font-semibold text-muted">Créer un nouvel espace</label>
-          <input id="new-space-name" type="text" required maxlength="40" placeholder="Nom de l'espace (ex: Famille, Asso…)" class="w-full px-3 py-2 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
+          <div class="flex gap-2">
+            <input id="new-space-icon" type="text" maxlength="8" placeholder="🏠" title="Icône / Emoji (optionnel)" class="w-16 text-center px-2 py-2 rounded-xl bg-elevated border border-theme text-base focus:outline-none" />
+            <input id="new-space-name" type="text" required maxlength="40" placeholder="Nom de l'espace (ex: Famille, Asso…)" class="flex-1 px-3 py-2 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
+          </div>
           <input id="new-space-desc" type="text" maxlength="200" placeholder="Description (optionnel)" class="w-full px-3 py-2 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
           <button type="submit" class="w-full px-3.5 py-2 rounded-xl bg-elevated hover:opacity-90 border border-theme text-xs font-semibold transition">Créer l'espace</button>
         </form>
@@ -582,6 +588,50 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=1.2.2"></script>
+
+  <!-- Modale Paramètres de l'Espace (v1.2.3) -->
+  <div id="space-settings-modal" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="space-settings-title">
+    <div class="w-full max-w-lg max-h-[88vh] flex flex-col bg-sidebar border border-theme rounded-2xl shadow-2xl p-5 space-y-4 overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h2 id="space-settings-title" class="text-sm font-bold">Paramètres de l'espace</h2>
+        <button type="button" id="btn-close-space-settings" aria-label="Fermer" class="w-7 h-7 flex items-center justify-center rounded-lg item-hover text-muted text-xs">✕</button>
+      </div>
+
+      <form id="edit-space-form" class="space-y-2.5">
+        <p class="text-xs font-semibold text-muted">Identité de l'espace</p>
+        <div class="flex gap-2">
+          <input id="edit-space-icon" type="text" maxlength="8" placeholder="🏠" title="Icône / Emoji" class="w-16 text-center px-2 py-2 rounded-xl bg-elevated border border-theme text-lg focus:outline-none" />
+          <input id="edit-space-name" type="text" required maxlength="40" placeholder="Nom de l'espace" class="flex-1 px-3 py-2 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
+        </div>
+        <input id="edit-space-desc" type="text" maxlength="200" placeholder="Description (optionnel)" class="w-full px-3 py-2 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
+        <button type="submit" class="px-3.5 py-2 rounded-xl btn-accent text-xs font-semibold transition">Enregistrer</button>
+      </form>
+
+      <div class="border-t border-theme pt-3 space-y-2.5">
+        <p class="text-xs font-semibold text-muted">Membres de l'espace</p>
+        <form id="add-space-member-form" class="flex gap-2">
+          <input id="add-space-member-username" type="text" required placeholder="Nom d'utilisateur existant" class="flex-1 px-3 py-1.5 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
+          <select id="add-space-member-role" class="px-2.5 py-1.5 rounded-xl bg-elevated border border-theme text-xs focus:outline-none">
+            <option value="member">Membre</option>
+            <option value="admin">Admin</option>
+          </select>
+          <button type="submit" class="px-3 py-1.5 rounded-xl btn-accent text-xs font-semibold shrink-0">Ajouter</button>
+        </form>
+        <div id="space-members-list" class="space-y-1.5 max-h-56 overflow-y-auto text-xs"></div>
+      </div>
+
+      <div id="space-danger-zone" class="hidden border-t border-rose-500/30 pt-3 flex items-center justify-between gap-3">
+        <div>
+          <p class="text-xs font-semibold text-rose-400">Supprimer cet espace</p>
+          <p class="text-[11px] text-muted">Action irréversible : supprime les canaux, messages et invitations liés.</p>
+        </div>
+        <button type="button" id="btn-delete-space" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-semibold shrink-0 transition">Supprimer</button>
+      </div>
+
+      <p id="space-settings-msg" class="hidden text-xs"></p>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=1.2.3"></script>
 </body>
 </html>

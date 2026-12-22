@@ -194,6 +194,48 @@ async def list_space_members(space_id: int, access: dict = Depends(require_space
         await db.close()
 
 
+class SpaceMemberAdd(BaseModel):
+    username: str
+    role: str = "member"
+
+
+@router.post("/api/spaces/{space_id}/members")
+async def add_space_member(
+    space_id: int,
+    payload: SpaceMemberAdd,
+    access: dict = Depends(require_space_admin),
+):
+    if payload.role not in ("admin", "member"):
+        raise HTTPException(400, "Rôle invalide (admin ou member).")
+    uname = payload.username.strip()
+    if not uname:
+        raise HTTPException(400, "Nom d'utilisateur requis.")
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute(
+            "SELECT id, username FROM users WHERE LOWER(username) = LOWER(?)",
+            (uname,),
+        )
+        target = await cur.fetchone()
+        if not target:
+            raise HTTPException(404, "Utilisateur introuvable.")
+        existing = await get_space_role(db, target["id"], space_id)
+        if existing:
+            raise HTTPException(409, "Cet utilisateur est déjà membre de l'espace.")
+        await db.execute(
+            "INSERT INTO space_members (space_id, user_id, role) VALUES (?, ?, ?)",
+            (space_id, target["id"], payload.role),
+        )
+        await log_audit_event(
+            db, access["user"]["id"], access["user"]["username"],
+            "space.member_added", "space", space_id, f"user={target['id']} role={payload.role}"
+        )
+        await db.commit()
+        return {"ok": True, "user_id": target["id"], "username": target["username"], "role": payload.role}
+    finally:
+        await db.close()
+
+
 @router.patch("/api/spaces/{space_id}/members/{target_user_id}")
 async def update_space_member_role(
     space_id: int,
