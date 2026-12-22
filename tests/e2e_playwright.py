@@ -89,6 +89,7 @@ def main():
             page.wait_for_selector("#space-modal", state="hidden")
             page.wait_for_selector("#current-space-name:has-text('Labo E2E')")
             assert page.locator("#spaces-rail button[role='tab']").count() == 2
+            assert page.locator("#spaces-rail button[role='tab'][aria-selected='true']").get_attribute("title") == "Labo E2E"
             # Édition de l'icône et suppression de l'Espace via #space-settings-modal
             page.click("#btn-space-settings")
             page.wait_for_selector("#space-settings-modal:not(.hidden)")
@@ -100,7 +101,6 @@ def main():
             page.wait_for_selector("#space-settings-modal", state="hidden")
             page.wait_for_selector("#current-space-name:has-text('Principal')")
             assert page.locator("#spaces-rail button[role='tab']").count() == 1
-            assert page.locator("#spaces-rail button[role='tab'][aria-selected='true']").get_attribute("title") == "Labo E2E"
             page.wait_for_selector("strong:has-text('important')", state="detached")
 
             # Retour sur l'Espace Principal via le rail
