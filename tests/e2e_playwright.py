@@ -129,10 +129,6 @@ def main():
             # 6. Audits accessibilité sur les 2 thèmes (avec délai post-transition)
             assert_no_a11y_violations(axe, page, "Interface principale (Sombre)")
 
-            page.click("#btn-theme")  # Sombre
-            page.wait_for_timeout(250)
-            assert_no_a11y_violations(axe, page, "Interface principale (Sombre)")
-
             page.click("#btn-theme")  # Clair
             page.wait_for_timeout(250)
             assert_no_a11y_violations(axe, page, "Interface principale (Clair)")
@@ -145,8 +141,8 @@ def main():
             page.keyboard.press("Escape")
             page.wait_for_selector("#modal-admin", state="hidden")
 
-            # 8. Modale Profil + Setup 2FA (retour BoWiz) + restauration focus
-            page.click("#btn-theme")  # BoWiz
+            # 8. Modale Profil + Setup 2FA (retour Sombre) + restauration focus
+            page.click("#btn-theme")  # Sombre
             page.wait_for_timeout(250)
             page.click("#btn-profile")
             page.wait_for_selector("#modal-profile:not(.hidden)")
