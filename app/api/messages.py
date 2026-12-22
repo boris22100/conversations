@@ -303,6 +303,7 @@ async def toggle_reaction(message_id: int, payload: ReactionPayload, user: dict 
 async def search_messages(
     q: str,
     response: Response,
+    space_id: int | None = None,
     channel_id: int | None = None,
     author: str | None = None,
     limit: int = 20,
@@ -319,8 +320,11 @@ async def search_messages(
 
     db = await db_mod.get_db()
     try:
-        params: list = [user["id"], fts_query]
+        params: list = [user["id"], user["id"], fts_query]
         extra_filters = ""
+        if space_id is not None and space_id > 0:
+            extra_filters += " AND c.space_id = ?"
+            params.append(space_id)
         if channel_id is not None and channel_id > 0:
             extra_filters += " AND m.channel_id = ?"
             params.append(channel_id)
@@ -339,6 +343,7 @@ async def search_messages(
             JOIN messages m ON m.id = messages_fts.rowid
             JOIN users u ON u.id = m.user_id
             JOIN channels c ON c.id = m.channel_id
+            JOIN space_members sm ON sm.space_id = c.space_id AND sm.user_id = ?
             LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
             WHERE messages_fts MATCH ?
               AND (c.type = 'public' OR cm.user_id IS NOT NULL)

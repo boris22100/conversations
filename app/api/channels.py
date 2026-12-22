@@ -9,6 +9,7 @@ from .. import database as db_mod
 from ..auth import get_current_user
 from ..services.common import (
     enrich_messages,
+    get_space_role,
     get_user_display,
     log_audit_event,
     require_admin,
@@ -23,6 +24,7 @@ class ChannelCreate(BaseModel):
     name: str
     type: str = "public"
     member_ids: list[int] = []
+    space_id: int = 1
 
 
 class ReadReceiptPayload(BaseModel):
@@ -30,12 +32,18 @@ class ReadReceiptPayload(BaseModel):
 
 
 @router.get("/api/channels")
-async def list_channels(user: dict = Depends(get_current_user)):
+async def list_channels(space_id: int | None = None, user: dict = Depends(get_current_user)):
     db = await db_mod.get_db()
     try:
+        if space_id is not None and not await get_space_role(db, user["id"], space_id):
+            raise HTTPException(403, "Accès refusé à cet espace.")
+        space_filter = " AND c.space_id = ?" if space_id is not None else ""
+        params = [user["id"], user["id"], user["id"], user["id"], user["id"]]
+        if space_id is not None:
+            params.append(space_id)
         cur = await db.execute(
-            """
-            SELECT DISTINCT c.id, c.name, c.type,
+            f"""
+            SELECT DISTINCT c.id, c.space_id, c.name, c.type,
                    (
                      SELECT COUNT(*)
                      FROM messages m
@@ -51,11 +59,12 @@ async def list_channels(user: dict = Depends(get_current_user)):
                      0
                    ) AS muted
             FROM channels c
+            JOIN space_members sm ON sm.space_id = c.space_id AND sm.user_id = ?
             LEFT JOIN channel_members cm ON c.id = cm.channel_id
-            WHERE c.type = 'public' OR cm.user_id = ?
+            WHERE (c.type = 'public' OR cm.user_id = ?){space_filter}
             ORDER BY c.type DESC, c.name ASC
             """,
-            (user["id"], user["id"], user["id"], user["id"]),
+            params,
         )
         channels = []
         for row in await cur.fetchall():
@@ -122,26 +131,30 @@ async def create_channel(payload: ChannelCreate, user: dict = Depends(get_curren
 
     db = await db_mod.get_db()
     try:
+        if not await get_space_role(db, user["id"], payload.space_id):
+            raise HTTPException(403, "Accès refusé à cet espace.")
         cur = await db.execute(
-            "INSERT INTO channels (name, type, created_by) VALUES (?, ?, ?)",
-            (name, payload.type, user["id"]),
+            "INSERT INTO channels (space_id, name, type, created_by) VALUES (?, ?, ?, ?)",
+            (payload.space_id, name, payload.type, user["id"]),
         )
         channel_id = cur.lastrowid
-        member_ids = set(payload.member_ids) | {user["id"]}
+        sm_cur = await db.execute("SELECT user_id FROM space_members WHERE space_id = ?", (payload.space_id,))
+        space_user_ids = {int(r["user_id"]) for r in await sm_cur.fetchall()}
+        member_ids = (set(payload.member_ids) & space_user_ids) | {user["id"]}
         for uid in member_ids:
             await db.execute(
                 "INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)",
                 (channel_id, uid),
             )
-        await log_audit_event(db, user["id"], user["username"], "channel.created", "channel", channel_id, f"#{name} ({payload.type})")
+        await log_audit_event(db, user["id"], user["username"], "channel.created", "channel", channel_id, f"#{name} ({payload.type}, space={payload.space_id})")
         await db.commit()
 
-        event = {"type": "channel_created", "channel": {"id": channel_id, "name": name, "type": payload.type}}
+        event = {"type": "channel_created", "channel": {"id": channel_id, "space_id": payload.space_id, "name": name, "type": payload.type}}
         if payload.type == "public":
-            await manager.broadcast_all(event)
+            await manager.send_to_users(list(space_user_ids), event)
         else:
             await manager.send_to_users(list(member_ids), event)
-        return {"id": channel_id, "name": name, "type": payload.type}
+        return {"id": channel_id, "space_id": payload.space_id, "name": name, "type": payload.type}
     finally:
         await db.close()
 
@@ -180,10 +193,14 @@ async def delete_channel(channel_id: int, user: dict = Depends(require_admin)):
 
 
 @router.post("/api/dm/{target_user_id}")
-async def get_or_create_dm(target_user_id: int, user: dict = Depends(get_current_user)):
+async def get_or_create_dm(target_user_id: int, space_id: int = 1, user: dict = Depends(get_current_user)):
     is_self = target_user_id == user["id"]
     db = await db_mod.get_db()
     try:
+        if not await get_space_role(db, user["id"], space_id):
+            raise HTTPException(403, "Accès refusé à cet espace.")
+        if not is_self and not await get_space_role(db, target_user_id, space_id):
+            raise HTTPException(403, "Cet utilisateur ne fait pas partie de cet espace.")
         cur = await db.execute(
             "SELECT id, COALESCE(NULLIF(display_name, ''), username) as label FROM users WHERE id = ?",
             (target_user_id,),
@@ -199,11 +216,11 @@ async def get_or_create_dm(target_user_id: int, user: dict = Depends(get_current
                 """
                 SELECT c.id FROM channels c
                 JOIN channel_members cm ON c.id = cm.channel_id AND cm.user_id = ?
-                WHERE c.type = 'dm'
+                WHERE c.type = 'dm' AND c.space_id = ?
                   AND (SELECT COUNT(*) FROM channel_members WHERE channel_id = c.id) = 1
                 LIMIT 1
                 """,
-                (user["id"],),
+                (user["id"], space_id),
             )
         else:
             cur = await db.execute(
@@ -211,18 +228,18 @@ async def get_or_create_dm(target_user_id: int, user: dict = Depends(get_current
                 SELECT c.id FROM channels c
                 JOIN channel_members cm1 ON c.id = cm1.channel_id AND cm1.user_id = ?
                 JOIN channel_members cm2 ON c.id = cm2.channel_id AND cm2.user_id = ?
-                WHERE c.type = 'dm'
+                WHERE c.type = 'dm' AND c.space_id = ?
                 LIMIT 1
                 """,
-                (user["id"], target_user_id),
+                (user["id"], target_user_id, space_id),
             )
         existing = await cur.fetchone()
         if existing:
-            return {"id": existing["id"], "name": dm_label, "type": "dm", "dm_user_id": target["id"]}
+            return {"id": existing["id"], "space_id": space_id, "name": dm_label, "type": "dm", "dm_user_id": target["id"]}
 
         cur = await db.execute(
-            "INSERT INTO channels (name, type, created_by) VALUES (?, 'dm', ?)",
-            (f"dm-{min(user['id'], target_user_id)}-{max(user['id'], target_user_id)}", user["id"]),
+            "INSERT INTO channels (space_id, name, type, created_by) VALUES (?, ?, 'dm', ?)",
+            (space_id, f"dm-{min(user['id'], target_user_id)}-{max(user['id'], target_user_id)}", user["id"]),
         )
         channel_id = cur.lastrowid
         if is_self:
@@ -236,7 +253,7 @@ async def get_or_create_dm(target_user_id: int, user: dict = Depends(get_current
                 (channel_id, user["id"], channel_id, target_user_id),
             )
         await db.commit()
-        return {"id": channel_id, "name": dm_label, "type": "dm", "dm_user_id": target["id"]}
+        return {"id": channel_id, "space_id": space_id, "name": dm_label, "type": "dm", "dm_user_id": target["id"]}
     finally:
         await db.close()
 
@@ -306,10 +323,11 @@ async def sync_messages(
         c_cur = await db.execute(
             """
             SELECT c.id FROM channels c
+            JOIN space_members sm ON sm.space_id = c.space_id AND sm.user_id = ?
             LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.user_id = ?
             WHERE c.type = 'public' OR cm.user_id IS NOT NULL
             """,
-            (user["id"],),
+            (user["id"], user["id"]),
         )
         accessible_ids = [int(r["id"]) for r in await c_cur.fetchall()]
         if not accessible_ids:
