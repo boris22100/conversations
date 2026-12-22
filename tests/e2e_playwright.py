@@ -86,7 +86,7 @@ def main():
             page.fill("#new-space-name", "Labo E2E")
             page.fill("#new-space-desc", "Espace isolé de test")
             page.click("#create-space-form button[type='submit']")
-            page.wait_for_selector("#space-modal.hidden")
+            page.wait_for_selector("#space-modal", state="hidden")
             page.wait_for_function("document.querySelector('#current-space-name')?.textContent?.trim() === 'Labo E2E'")
             assert page.locator("#spaces-rail button[role='tab']").count() == 2
             assert page.locator("#spaces-rail button[role='tab'][aria-selected='true']").get_attribute("title") == "Labo E2E"
