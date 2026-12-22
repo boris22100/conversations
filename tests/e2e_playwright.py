@@ -90,7 +90,17 @@ def main():
             page.wait_for_selector("#current-space-name:has-text('Labo E2E')")
             assert page.locator("#spaces-rail button[role='tab']").count() == 2
             assert page.locator("#spaces-rail button[role='tab'][aria-selected='true']").get_attribute("title") == "Labo E2E"
-            # Édition de l'icône et suppression de l'Espace via #space-settings-modal
+            page.wait_for_selector("strong:has-text('important')", state="detached")
+
+            # Retour sur l'Espace Principal via le rail
+            page.locator("#spaces-rail button[role='tab'][title='Principal']").click()
+            page.wait_for_selector("#current-space-name:has-text('Principal')")
+            page.wait_for_selector("strong:has-text('important')")
+
+            # Retour sur Labo E2E : édition de l'icône et suppression via #space-settings-modal
+            page.locator("#spaces-rail button[role='tab'][title='Labo E2E']").click()
+            page.wait_for_selector("#current-space-name:has-text('Labo E2E')")
+            page.wait_for_selector("strong:has-text('important')", state="detached")
             page.click("#btn-space-settings")
             page.wait_for_selector("#space-settings-modal:not(.hidden)")
             page.fill("#edit-space-icon", "🚀")
@@ -101,11 +111,6 @@ def main():
             page.wait_for_selector("#space-settings-modal", state="hidden")
             page.wait_for_selector("#current-space-name:has-text('Principal')")
             assert page.locator("#spaces-rail button[role='tab']").count() == 1
-            page.wait_for_selector("strong:has-text('important')", state="detached")
-
-            # Retour sur l'Espace Principal via le rail
-            page.locator("#spaces-rail button[role='tab'][title='Principal']").click()
-            page.wait_for_selector("#current-space-name:has-text('Principal')")
             page.wait_for_selector("strong:has-text('important')")
 
             # 4. Citation accessible au clavier (focus sans survol) + autocomplétion @mention
@@ -128,10 +133,12 @@ def main():
             page.wait_for_selector("#pinned-bar:not(.hidden)")
 
             # 6. Audits accessibilité sur les 2 thèmes (avec délai post-transition)
+            assert page.get_attribute("html", "data-theme") == "dark"
             assert_no_a11y_violations(axe, page, "Interface principale (Sombre)")
 
             page.click("#btn-theme")  # Clair
             page.wait_for_timeout(250)
+            assert page.get_attribute("html", "data-theme") == "light"
             assert_no_a11y_violations(axe, page, "Interface principale (Clair)")
 
             # 7. Modale Admin en thème Clair (vérifie contrastes badges/boutons) + focus trap
@@ -145,6 +152,7 @@ def main():
             # 8. Modale Profil + Setup 2FA (retour Sombre) + restauration focus
             page.click("#btn-theme")  # Sombre
             page.wait_for_timeout(250)
+            assert page.get_attribute("html", "data-theme") == "dark"
             page.click("#btn-profile")
             page.wait_for_selector("#modal-profile:not(.hidden)")
             page.click("#btn-2fa-setup")
