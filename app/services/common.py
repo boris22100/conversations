@@ -153,10 +153,48 @@ def set_auth_cookie(response: Response, token: str):
     )
 
 
+def is_space_creation_allowed() -> bool:
+    return os.getenv("ALLOW_SPACE_CREATION", "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+async def get_space_role(db, user_id: int, space_id: int) -> str | None:
+    cur = await db.execute(
+        "SELECT role FROM space_members WHERE space_id = ? AND user_id = ?",
+        (space_id, user_id),
+    )
+    row = await cur.fetchone()
+    return row["role"] if row else None
+
+
+async def require_space_member(space_id: int, user: dict = Depends(get_current_user)) -> dict:
+    db = await db_mod.get_db()
+    try:
+        role = await get_space_role(db, user["id"], space_id)
+    finally:
+        await db.close()
+    if not role:
+        raise HTTPException(403, "Accès refusé à cet espace.")
+    return {"user": user, "space_id": space_id, "space_role": role}
+
+
+async def require_space_admin(space_id: int, user: dict = Depends(get_current_user)) -> dict:
+    db = await db_mod.get_db()
+    try:
+        role = await get_space_role(db, user["id"], space_id)
+    finally:
+        await db.close()
+    if user["role"] != "admin" and role not in ("owner", "admin"):
+        raise HTTPException(403, "Réservé aux administrateurs de cet espace.")
+    return {"user": user, "space_id": space_id, "space_role": role or "admin"}
+
+
 async def get_channel_access(db, user_id: int, channel_id: int):
-    cur = await db.execute("SELECT id, name, type FROM channels WHERE id = ?", (channel_id,))
+    cur = await db.execute("SELECT id, name, type, space_id FROM channels WHERE id = ?", (channel_id,))
     chan = await cur.fetchone()
     if not chan:
+        return False, None, [], None
+    space_role = await get_space_role(db, user_id, chan["space_id"])
+    if not space_role:
         return False, None, [], None
     if chan["type"] == "public":
         return True, "public", [], chan["name"]
@@ -434,7 +472,10 @@ async def dispatch_outgoing_webhooks(channel_id: int, channel_name: str, usernam
                 channel_id = ?
                 OR (
                   channel_id IS NULL
-                  AND EXISTS (SELECT 1 FROM channels WHERE id = ? AND type = 'public')
+                  AND EXISTS (
+                    SELECT 1 FROM channels c
+                    WHERE c.id = ? AND c.type = 'public' AND c.space_id = outgoing_webhooks.space_id
+                  )
                 )
               )
             """,

@@ -35,6 +35,7 @@ class RoleUpdate(BaseModel):
 class InviteCreate(BaseModel):
     max_uses: int = 1
     expires_hours: int = 72
+    space_id: int = 1
 
 
 @router.get("/api/settings")
@@ -138,10 +139,18 @@ async def trigger_admin_maintenance(user: dict = Depends(require_admin)):
 
 
 @router.get("/api/invites")
-async def list_invites(user: dict = Depends(require_admin)):
+async def list_invites(space_id: int | None = None, user: dict = Depends(require_admin)):
     db = await db_mod.get_db()
     try:
-        cur = await db.execute("SELECT code, max_uses, uses, expires_at, created_at FROM invites ORDER BY created_at DESC")
+        if space_id is not None:
+            cur = await db.execute(
+                "SELECT code, space_id, max_uses, uses, expires_at, created_at FROM invites WHERE space_id = ? ORDER BY created_at DESC",
+                (space_id,),
+            )
+        else:
+            cur = await db.execute(
+                "SELECT code, space_id, max_uses, uses, expires_at, created_at FROM invites ORDER BY created_at DESC"
+            )
         return [dict(r) for r in await cur.fetchall()]
     finally:
         await db.close()
@@ -153,10 +162,16 @@ async def create_invite(payload: InviteCreate, user: dict = Depends(require_admi
     expires_at = (datetime.now(timezone.utc) + timedelta(hours=payload.expires_hours)).isoformat() if payload.expires_hours > 0 else None
     db = await db_mod.get_db()
     try:
-        await db.execute("INSERT INTO invites (code, created_by, max_uses, expires_at) VALUES (?, ?, ?, ?)", (code, user["id"], max(0, payload.max_uses), expires_at))
-        await log_audit_event(db, user["id"], user["username"], "invite.created", "invite", code, f"max_uses={payload.max_uses}")
+        s_chk = await db.execute("SELECT 1 FROM spaces WHERE id = ?", (payload.space_id,))
+        if not await s_chk.fetchone():
+            raise HTTPException(404, "Espace introuvable.")
+        await db.execute(
+            "INSERT INTO invites (code, space_id, created_by, max_uses, expires_at) VALUES (?, ?, ?, ?, ?)",
+            (code, payload.space_id, user["id"], max(0, payload.max_uses), expires_at),
+        )
+        await log_audit_event(db, user["id"], user["username"], "invite.created", "invite", code, f"space={payload.space_id} max_uses={payload.max_uses}")
         await db.commit()
-        return {"code": code, "max_uses": payload.max_uses, "expires_at": expires_at}
+        return {"code": code, "space_id": payload.space_id, "max_uses": payload.max_uses, "expires_at": expires_at}
     finally:
         await db.close()
 

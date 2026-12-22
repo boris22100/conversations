@@ -6,7 +6,7 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
@@ -50,6 +50,15 @@ COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
         "Colonne token_version sur users (révocation immédiate des sessions, K5)",
         [
             ("users", "token_version", "token_version INTEGER NOT NULL DEFAULT 0"),
+        ],
+    ),
+    (
+        6,
+        "Cloisonnement multi-Espaces (space_id sur channels, invites, outgoing_webhooks)",
+        [
+            ("channels", "space_id", "space_id INTEGER NOT NULL DEFAULT 1"),
+            ("invites", "space_id", "space_id INTEGER NOT NULL DEFAULT 1"),
+            ("outgoing_webhooks", "space_id", "space_id INTEGER NOT NULL DEFAULT 1"),
         ],
     ),
 ]
@@ -110,6 +119,33 @@ SQL_MIGRATIONS: list[tuple[int, str, str]] = [
 
         CREATE INDEX IF NOT EXISTS idx_audit_logs_created
             ON audit_logs(id DESC);
+        """,
+    ),
+    (
+        6,
+        "Tables spaces et space_members (Espaces isolés)",
+        """
+        CREATE TABLE IF NOT EXISTS spaces (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            slug TEXT UNIQUE NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            icon TEXT NOT NULL DEFAULT '',
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS space_members (
+            space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner', 'admin', 'member')),
+            joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (space_id, user_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_space_members_user ON space_members(user_id);
+        CREATE INDEX IF NOT EXISTS idx_channels_space ON channels(space_id);
+        CREATE INDEX IF NOT EXISTS idx_invites_space ON invites(space_id);
         """,
     ),
 ]
@@ -200,8 +236,27 @@ async def init_db():
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
+            CREATE TABLE IF NOT EXISTS spaces (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                slug TEXT UNIQUE NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                icon TEXT NOT NULL DEFAULT '',
+                created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS space_members (
+                space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('owner', 'admin', 'member')),
+                joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (space_id, user_id)
+            );
+
             CREATE TABLE IF NOT EXISTS channels (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                space_id INTEGER NOT NULL DEFAULT 1 REFERENCES spaces(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
                 type TEXT NOT NULL CHECK(type IN ('public', 'private', 'dm')),
                 created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -370,6 +425,21 @@ async def init_db():
         )
 
         await _apply_migrations(db)
+
+        await db.execute(
+            """
+            INSERT OR IGNORE INTO spaces (id, name, slug, description)
+            VALUES (1, 'Principal', 'principal', 'Espace par défaut')
+            """
+        )
+        await db.execute(
+            """
+            INSERT OR IGNORE INTO space_members (space_id, user_id, role)
+            SELECT 1, id, CASE WHEN role = 'admin' THEN 'owner' ELSE 'member' END
+            FROM users
+            WHERE id NOT IN (SELECT DISTINCT user_id FROM space_members)
+            """
+        )
 
         await db.execute(
             "INSERT OR IGNORE INTO settings (key, value) VALUES ('jitsi_url', 'https://meet.jit.si')"

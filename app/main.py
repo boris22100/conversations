@@ -8,7 +8,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import admin, auth, channels, media, messages, observability, oidc, polls, webhooks, ws_router
+from .api import admin, auth, channels, spaces, media, messages, observability, oidc, polls, webhooks, ws_router
 from .auth import validate_env_secrets
 from .database import DB_PATH, UPLOAD_DIR, init_db
 from .icons import ensure_pwa_icons
@@ -124,6 +124,7 @@ async def security_headers_middleware(request: Request, call_next):
 app.include_router(media.router)
 app.include_router(auth.router)
 app.include_router(oidc.router)
+app.include_router(spaces.router)
 app.include_router(channels.router)
 app.include_router(messages.router)
 app.include_router(polls.router)

@@ -2,6 +2,15 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.2.0] - 2026-12-22
+
+### Nouveautés — Espaces isolés (*Spaces*)
+- **Cloisonnement multi-Espaces (`SCHEMA_VERSION = 6`)** : ajout des tables `spaces` et `space_members` (`owner`, `admin`, `member`) avec migration rétrocompatible automatique des bases existantes vers l'Espace par défaut (*Principal*).
+- **Isolation stricte** : canaux publics/privés, messages directs (DM), annuaire (`GET /api/users`), synchronisation (`/api/sync`), recherche `FTS5` (`/api/search`) et webhooks sortants strictement cloisonnés par `space_id`.
+- **Invitations multi-Espaces** : ciblage par `space_id` à la création d'une invitation et nouvel endpoint `POST /api/invites/{code}/join` permettant à un compte existant de rejoindre un autre Espace sans recréer de compte.
+- **Gouvernance** : création d'Espaces réservée aux administrateurs par défaut, ouvrable aux membres via `ALLOW_SPACE_CREATION=true`.
+- **Interface & Tests** : barre d'Espaces dans la sidebar (Desktop & Mobile PWA) avec pastilles de non-lus, modale *Créer / Rejoindre un espace*, et nouvelle suite `tests/test_spaces.py` validant l'isolation complète inter-Espaces.
+
 ## [1.1.0] - Durcissement sécurité (audit externe K1-K9)
 
 ### Sécurité — P0/P1

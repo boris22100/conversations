@@ -313,6 +313,10 @@ async def oidc_callback(
                 (final_uname, hash_password(secrets.token_urlsafe(32)), role, display_name, sub),
             )
             new_uid = int(ins.lastrowid)
+            await db.execute(
+                "INSERT OR IGNORE INTO space_members (space_id, user_id, role) VALUES (1, ?, ?)",
+                (new_uid, "owner" if role == "admin" else "member"),
+            )
 
             if is_first_user:
                 ch_cur = await db.execute(

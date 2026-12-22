@@ -129,6 +129,13 @@ async def register(payload: AuthPayload, request: Request, response: Response):
         except Exception:
             raise HTTPException(409, "Ce nom d'utilisateur est déjà pris.")
 
+        target_space_id = int(inv["space_id"]) if (role != "admin" and inv and inv["space_id"]) else 1
+        space_role = "owner" if role == "admin" else "member"
+        await db.execute(
+            "INSERT OR IGNORE INTO space_members (space_id, user_id, role) VALUES (?, ?, ?)",
+            (target_space_id, user_id, space_role),
+        )
+
         if is_first_user:
             cur = await db.execute(
                 "INSERT INTO channels (name, type, created_by) VALUES ('général', 'public', ?)",
@@ -506,10 +513,36 @@ async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_curren
 
 
 @router.get("/api/users")
-async def list_users(user: dict = Depends(get_current_user)):
+async def list_users(space_id: int | None = None, user: dict = Depends(get_current_user)):
     db = await db_mod.get_db()
     try:
-        cur = await db.execute("SELECT id, username, display_name, bio, avatar, role, totp_enabled FROM users ORDER BY username ASC")
+        if space_id is not None:
+            chk = await db.execute(
+                "SELECT 1 FROM space_members WHERE space_id = ? AND user_id = ?",
+                (space_id, user["id"]),
+            )
+            if not await chk.fetchone():
+                raise HTTPException(403, "Accès refusé à cet espace.")
+            cur = await db.execute(
+                """
+                SELECT u.id, u.username, u.display_name, u.bio, u.avatar, u.role, u.totp_enabled
+                FROM users u
+                JOIN space_members sm ON sm.user_id = u.id AND sm.space_id = ?
+                ORDER BY u.username ASC
+                """,
+                (space_id,),
+            )
+        else:
+            cur = await db.execute(
+                """
+                SELECT DISTINCT u.id, u.username, u.display_name, u.bio, u.avatar, u.role, u.totp_enabled
+                FROM users u
+                JOIN space_members sm ON sm.user_id = u.id
+                WHERE sm.space_id IN (SELECT space_id FROM space_members WHERE user_id = ?)
+                ORDER BY u.username ASC
+                """,
+                (user["id"],),
+            )
         return [
             {
                 "id": r["id"],

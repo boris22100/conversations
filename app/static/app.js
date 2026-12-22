@@ -26,6 +26,8 @@ const state = {
   me: null,
   initialized: true,
   authMode: "login",
+  spaces: [],
+  currentSpaceId: null,
   channels: [],
   users: [],
   statuses: {},
@@ -336,7 +338,16 @@ async function showApp() {
 }
 
 async function refreshData() {
-  const [channels, users] = await Promise.all([api("/api/channels"), api("/api/users")]);
+  const spaces = await api("/api/spaces");
+  state.spaces = spaces;
+  if (!state.currentSpaceId || !spaces.find((s) => s.id === state.currentSpaceId)) {
+    state.currentSpaceId = spaces[0]?.id || 1;
+  }
+  const sid = state.currentSpaceId;
+  const [channels, users] = await Promise.all([
+    api(`/api/channels?space_id=${sid}`),
+    api(`/api/users?space_id=${sid}`),
+  ]);
   state.channels = channels;
   state.users = users;
   users.forEach((u) => (state.statuses[String(u.id)] = u.effective_status || "offline"));
@@ -349,6 +360,7 @@ async function refreshData() {
       state.unread[c.id] = c.unread_count || 0;
     }
   });
+  renderSpacesRail();
   renderSidebar();
   renderMeFooter();
   if (state.currentChannel && !channels.find((c) => c.id === state.currentChannel.id)) {
@@ -409,7 +421,7 @@ function renderSidebar() {
           ${unread ? `<span class="btn-accent text-[11px] px-2 rounded-full font-semibold">${unread}</span>` : ""}
         </button>`;
       li.querySelector("button").onclick = async () => {
-        const ch = await api(`/api/dm/${u.id}`, { method: "POST" });
+        const ch = await api(`/api/dm/${u.id}?space_id=${state.currentSpaceId || 1}`, { method: "POST" });
         if (!state.channels.find((c) => c.id === ch.id)) state.channels.push(ch);
         await selectChannel(ch);
       };
@@ -1177,7 +1189,7 @@ $("chan-type").onchange = (e) => $("chan-members-box").classList.toggle("hidden"
 $("channel-form").onsubmit = async (e) => {
   e.preventDefault();
   const member_ids = Array.from($("chan-members-list").querySelectorAll("input:checked")).map((i) => Number(i.value));
-  const ch = await api("/api/channels", { method: "POST", body: JSON.stringify({ name: $("chan-name").value, type: $("chan-type").value, member_ids }) });
+  const ch = await api("/api/channels", { method: "POST", body: JSON.stringify({ name: $("chan-name").value, type: $("chan-type").value, member_ids, space_id: state.currentSpaceId || 1 }) });
   $("chan-name").value = "";
   $("modal-channel").classList.add("hidden");
   await refreshData();
@@ -2203,3 +2215,110 @@ async function renderChannelMediaGallery(kind = "all") {
   }
 })();
 
+
+
+// --- v1.2.0 : Rail d'Espaces & Modale Créer/Rejoindre ---
+function renderSpacesRail() {
+  const rail = $("spaces-rail");
+  const titleEl = $("current-space-name");
+  if (!rail) return;
+  rail.innerHTML = "";
+  const activeSpace = state.spaces.find((s) => s.id === state.currentSpaceId);
+  if (titleEl && activeSpace) titleEl.textContent = activeSpace.name;
+
+  state.spaces.forEach((sp) => {
+    const isActive = sp.id === state.currentSpaceId;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", isActive ? "true" : "false");
+    btn.title = sp.name;
+    btn.className = `relative shrink-0 h-8 min-w-8 px-2 rounded-xl text-xs font-bold border transition flex items-center justify-center ${
+      isActive ? "btn-accent border-transparent shadow-sm" : "bg-elevated/80 border-theme text-muted hover:opacity-90"
+    }`;
+    const initials = (sp.icon || sp.name.slice(0, 2)).toUpperCase();
+    btn.textContent = initials;
+    if (!isActive && sp.unread_count > 0) {
+      const badge = document.createElement("span");
+      badge.className = "absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] flex items-center justify-center";
+      badge.textContent = sp.unread_count > 99 ? "99+" : String(sp.unread_count);
+      btn.appendChild(badge);
+    }
+    btn.onclick = async () => {
+      if (state.currentSpaceId === sp.id) return;
+      state.currentSpaceId = sp.id;
+      state.currentChannel = null;
+      await refreshData();
+      const firstPub = state.channels.find((c) => c.type !== "dm") || state.channels[0];
+      if (firstPub) await selectChannel(firstPub);
+    };
+    rail.appendChild(btn);
+  });
+}
+
+(function initSpaceModal() {
+  const modal = $("space-modal");
+  const btnOpen = $("btn-space-modal");
+  const btnClose = $("btn-close-space-modal");
+  const errEl = $("space-modal-error");
+  if (!modal || !btnOpen) return;
+
+  const showErr = (msg) => {
+    errEl.textContent = msg;
+    errEl.classList.remove("hidden");
+  };
+  const close = () => {
+    modal.classList.add("hidden");
+    errEl.classList.add("hidden");
+  };
+
+  btnOpen.onclick = () => {
+    errEl.classList.add("hidden");
+    modal.classList.remove("hidden");
+  };
+  btnClose.onclick = close;
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) close();
+  });
+
+  $("join-space-form").onsubmit = async (e) => {
+    e.preventDefault();
+    errEl.classList.add("hidden");
+    const code = $("join-space-code").value.trim();
+    if (!code) return;
+    try {
+      const res = await api(`/api/invites/${encodeURIComponent(code)}/join`, { method: "POST" });
+      $("join-space-code").value = "";
+      if (res?.space?.id) state.currentSpaceId = res.space.id;
+      close();
+      await refreshData();
+      const firstPub = state.channels.find((c) => c.type !== "dm") || state.channels[0];
+      if (firstPub) await selectChannel(firstPub);
+    } catch (err) {
+      showErr(err.message || "Impossible de rejoindre cet espace.");
+    }
+  };
+
+  $("create-space-form").onsubmit = async (e) => {
+    e.preventDefault();
+    errEl.classList.add("hidden");
+    const name = $("new-space-name").value.trim();
+    const description = $("new-space-desc").value.trim();
+    if (!name) return;
+    try {
+      const sp = await api("/api/spaces", {
+        method: "POST",
+        body: JSON.stringify({ name, description }),
+      });
+      $("new-space-name").value = "";
+      $("new-space-desc").value = "";
+      state.currentSpaceId = sp.id;
+      close();
+      await refreshData();
+      const firstPub = state.channels.find((c) => c.type !== "dm") || state.channels[0];
+      if (firstPub) await selectChannel(firstPub);
+    } catch (err) {
+      showErr(err.message || "Création d'espace refusée.");
+    }
+  };
+})();

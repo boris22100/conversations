@@ -1,6 +1,6 @@
 # <img src="app/static/icon.svg" alt="Conversations" width="32" align="absmiddle" /> Conversations
 
-**Conversations** (`v1.1.0`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
+**Conversations** (`v1.2.0`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
 
 ## Aperçu de l'interface
 
@@ -16,6 +16,7 @@
 
 ## Fonctionnalités
 
+- **Espaces isolés (multi-tenant)** : hébergement de plusieurs Espaces cloisonnés sur une même instance (canaux, messages directs, annuaire, recherche FTS5 et webhooks isolés par Espace), invitations dédiées et bascule instantanée depuis le rail latéral.
 - **Temps réel & résilience** : WebSockets avec heartbeat, rattrapage (`GET /api/sync`), **file d'attente hors-ligne (*Outbox*)** locale et accusés de lecture persistants.
 - **Organisation & notifications** : canaux publics/privés, messages directs (dont notes personnelles), **sourdine par canal**, **badge PWA natif** (`setAppBadge`), messages épinglés (`PIN_ROLE`), citations, réactions emoji et éditions.
 - **Médias & recherche** : glisser-déposer/collage de fichiers, visionneuse plein écran, notes vocales (`1x`, `1.5x`, `2x`), **galerie média par canal** (*Tout*, *Images*, *Fichiers*, *Vocaux*) et recherche **SQLite FTS5** avec filtres par canal/auteur et surlignage.
@@ -28,7 +29,7 @@
 ```yaml
 services:
   conversations:
-    image: ghcr.io/boris22100/conversations:1.1.0
+    image: ghcr.io/boris22100/conversations:1.2.0
     container_name: conversations
     restart: unless-stopped
     ports:
@@ -58,6 +59,7 @@ services:
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | IPs de confiance pour `X-Forwarded-For` (uvicorn). Derrière un reverse proxy, mettre l'IP du proxy pour des rate-limits par client réel. |
 | `COOKIE_SECURE` | `true` | Attribut `Secure` sur les cookies (`false` uniquement en HTTP local). |
 | `PIN_ROLE` | `member` | Rôle autorisé à épingler (`member` ou `admin`). |
+| `ALLOW_SPACE_CREATION` | `false` | Autorise les membres non-admin à créer de nouveaux Espaces (`false` = admin uniquement). |
 | `REQUIRE_ADMIN_2FA` | `false` | Bloque `/api/admin/*` tant que l'admin n'a pas activé son 2FA. |
 | `MAX_UPLOAD_MB` | `25` | Taille maximale par fichier envoyé (Mo). |
 | `MAX_STORAGE_MB` | `2048` | Quota maximal cumulé de `uploads/` (Mo). |
