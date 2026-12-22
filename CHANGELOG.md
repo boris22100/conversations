@@ -2,6 +2,16 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.2.4] - 2026-12-22
+
+### Évolutions — Interface & Thèmes
+- **Thèmes simplifiés (Sombre / Clair)** : retrait du thème `BoWiz` (`input.css`, `app.js`, `index.html`). Le thème `Sombre` devient le thème par défaut, avec repli automatique pour les navigateurs ayant encore `bowiz` en `localStorage`.
+- **Icônes UI monochromes** : remplacement des emojis colorés dans les boutons et barres d'outils (`index.html`) par des icônes SVG monochromes (`stroke="currentColor"`), avec recompilation de `styles.css`.
+
+### Tests
+- **Gestion des Espaces (`tests/test_spaces.py`)** : ajout de `test_space_member_management_icon_and_delete` couvrant `POST /api/spaces/{id}/members` (incl. `409` et `404`), changement de rôle (`member` ↔ `admin`), édition d'icône/nom, retrait de membre, protection de `Principal` (`id=1`) et suppression d'Espace.
+- **E2E Playwright (`tests/e2e_playwright.py`)** : adaptation aux 2 thèmes (`Sombre` / `Clair`) et ajout du scénario d'édition d'icône et de suppression d'Espace via `#space-settings-modal`.
+
 ## [1.2.3] - 2026-12-22
 
 ### Nouveautés — Personnalisation & Administration des Espaces

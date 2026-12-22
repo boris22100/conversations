@@ -2,21 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-:root, [data-theme="bowiz"] {
-  --bg-app: #0b1117;
-  --bg-sidebar: #0e161f;
-  --bg-surface: #131d29;
-  --bg-elevated: #192636;
-  --bg-input: #0e161f;
-  --border: #203042;
-  --text-main: #e6edf3;
-  --text-muted: #8fa3b8;
-  --accent: #188653;
-  --accent-hover: #146f45;
-  --accent-soft: rgba(34, 181, 115, 0.16);
-  --accent-text: #4ade9a;
-}
-[data-theme="dark"] {
+:root, [data-theme="dark"] {
   --bg-app: #09090b;
   --bg-sidebar: #111114;
   --bg-surface: #18181b;

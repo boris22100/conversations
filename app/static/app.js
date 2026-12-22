@@ -6,7 +6,6 @@ const EMOJIS = [
 ];
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🔥", "👀", "✅"];
 const THEMES = [
-  { id: "bowiz", label: "BoWiz" },
   { id: "dark", label: "Sombre" },
   { id: "light", label: "Clair" },
 ];
@@ -71,16 +70,16 @@ function getEffectiveStatus(userId) {
   return state.statuses[String(userId)] || "offline";
 }
 
-// --- 3 Thèmes ---
+// --- 2 Thèmes (Sombre / Clair) ---
 function applyTheme(themeId) {
   const found = THEMES.find((t) => t.id === themeId) || THEMES[0];
   document.documentElement.setAttribute("data-theme", found.id);
   localStorage.setItem("conv_theme", found.id);
   if ($("theme-label")) $("theme-label").textContent = found.label;
 }
-applyTheme(localStorage.getItem("conv_theme") || "bowiz");
+applyTheme(localStorage.getItem("conv_theme") || "dark");
 $("btn-theme").onclick = () => {
-  const cur = document.documentElement.getAttribute("data-theme") || "bowiz";
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
   const idx = THEMES.findIndex((t) => t.id === cur);
   applyTheme(THEMES[(idx + 1) % THEMES.length].id);
 };

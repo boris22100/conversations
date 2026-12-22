@@ -94,3 +94,61 @@ def test_space_creation_permission_flag(monkeypatch, tmp_path):
         res = member_c.post("/api/spaces", json={"name": "Asso Breizh"})
         assert res.status_code == 200
         assert res.json()["my_role"] == "owner"
+
+
+def test_space_member_management_icon_and_delete(monkeypatch, tmp_path):
+    """Couvre POST /members, changement de rôle, édition d'icône et suppression d'Espace."""
+    monkeypatch.setattr(db_mod, "DB_PATH", str(tmp_path / "spaces_mgmt.db"))
+    monkeypatch.setattr(db_mod, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(db_mod, "AVATAR_DIR", str(tmp_path / "avatars"))
+    common_mod._RATE_BUCKETS.clear()
+
+    with TestClient(app) as admin_c, TestClient(app) as bob_c:
+        # 1. Créer l'admin (owner Espace 1) et bob via /api/invites
+        r_adm = admin_c.post("/api/auth/register", json={"username": "sp_owner", "password": "password123"})
+        assert r_adm.status_code == 200
+        r_inv = admin_c.post("/api/invites", json={"space_id": 1, "max_uses": 5, "expires_hours": 24})
+        assert r_inv.status_code == 200
+        inv_code = r_inv.json()["code"]
+
+        r_bob = bob_c.post(
+            "/api/auth/register",
+            json={"username": "sp_bob", "password": "password123", "invite_code": inv_code},
+        )
+        assert r_bob.status_code == 200
+        bob_id = bob_c.get("/api/auth/me").json()["id"]
+
+        # 2. Créer un nouvel espace avec icône personnalisée
+        r_sp = admin_c.post("/api/spaces", json={"name": "Atelier", "description": "Tests", "icon": "🔧"})
+        assert r_sp.status_code == 200
+        sp_id = r_sp.json()["id"]
+        spaces = admin_c.get("/api/spaces").json()
+        assert any(s["id"] == sp_id and s["icon"] == "🔧" for s in spaces)
+
+        # 3. Ajouter sp_bob comme membre, vérifier doublon (409) et inconnu (404)
+        r_add = admin_c.post(f"/api/spaces/{sp_id}/members", json={"username": "sp_bob", "role": "member"})
+        assert r_add.status_code == 200
+        assert r_add.json()["role"] == "member"
+        assert admin_c.post(f"/api/spaces/{sp_id}/members", json={"username": "sp_bob", "role": "member"}).status_code == 409
+        assert admin_c.post(f"/api/spaces/{sp_id}/members", json={"username": "inexistant", "role": "member"}).status_code == 404
+
+        # 4. Promouvoir sp_bob en admin puis le repasser en member
+        assert admin_c.patch(f"/api/spaces/{sp_id}/members/{bob_id}", json={"role": "admin"}).status_code == 200
+        members = admin_c.get(f"/api/spaces/{sp_id}/members").json()
+        assert any(m["id"] == bob_id and m["space_role"] == "admin" for m in members)
+
+        assert admin_c.patch(f"/api/spaces/{sp_id}/members/{bob_id}", json={"role": "member"}).status_code == 200
+        members = admin_c.get(f"/api/spaces/{sp_id}/members").json()
+        assert any(m["id"] == bob_id and m["space_role"] == "member" for m in members)
+
+        # 5. Modifier l'icône et le nom de l'Espace
+        r_upd = admin_c.patch(f"/api/spaces/{sp_id}", json={"name": "Atelier V2", "icon": "🚀", "description": "Maj"})
+        assert r_upd.status_code == 200
+        spaces = admin_c.get("/api/spaces").json()
+        assert any(s["id"] == sp_id and s["icon"] == "🚀" and s["name"] == "Atelier V2" for s in spaces)
+
+        # 6. Retirer sp_bob puis supprimer l'Espace (et vérifier protection sur Principal id=1)
+        assert admin_c.delete(f"/api/spaces/{sp_id}/members/{bob_id}").status_code == 200
+        assert admin_c.delete("/api/spaces/1").status_code in (400, 403)
+        assert admin_c.delete(f"/api/spaces/{sp_id}").status_code == 200
+        assert all(s["id"] != sp_id for s in admin_c.get("/api/spaces").json())

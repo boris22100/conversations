@@ -88,6 +88,16 @@ def main():
             page.click("#create-space-form button[type='submit']")
             page.wait_for_selector("#space-modal", state="hidden")
             page.wait_for_selector("#current-space-name:has-text('Labo E2E')")
+            # Édition de l'icône et suppression de l'Espace via #space-settings-modal
+            page.click("#btn-space-settings")
+            page.wait_for_selector("#space-settings-modal:not(.hidden)")
+            page.fill("#edit-space-icon", "🚀")
+            page.click("#edit-space-form button[type='submit']")
+            page.wait_for_selector("#spaces-rail button:has-text('🚀')")
+            page.once("dialog", lambda d: d.accept())
+            page.click("#btn-delete-space")
+            page.wait_for_selector("#space-settings-modal", state="hidden")
+            page.wait_for_selector("#current-space-name:has-text('Principal')")
             assert page.locator("#spaces-rail button[role='tab']").count() == 2
             assert page.locator("#spaces-rail button[role='tab'][aria-selected='true']").get_attribute("title") == "Labo E2E"
             page.wait_for_selector("strong:has-text('important')", state="detached")
@@ -116,8 +126,8 @@ def main():
             page.keyboard.press("Enter")
             page.wait_for_selector("#pinned-bar:not(.hidden)")
 
-            # 6. Audits accessibilité sur les 3 thèmes (avec délai post-transition)
-            assert_no_a11y_violations(axe, page, "Interface principale (BoWiz)")
+            # 6. Audits accessibilité sur les 2 thèmes (avec délai post-transition)
+            assert_no_a11y_violations(axe, page, "Interface principale (Sombre)")
 
             page.click("#btn-theme")  # Sombre
             page.wait_for_timeout(250)
@@ -143,7 +153,7 @@ def main():
             page.click("#btn-2fa-setup")
             page.wait_for_selector("#prof-2fa-setup-area:not(.hidden)")
             page.wait_for_timeout(150)
-            assert_no_a11y_violations(axe, page, "Modale Profil + Setup 2FA (BoWiz)")
+            assert_no_a11y_violations(axe, page, "Modale Profil + Setup 2FA (Sombre)")
             page.keyboard.press("Escape")
             page.wait_for_selector("#modal-profile", state="hidden")
             assert page.evaluate("document.activeElement?.id") == "btn-profile"
@@ -152,7 +162,7 @@ def main():
             page.click("#btn-new-channel")
             page.wait_for_selector("#modal-channel:not(.hidden)")
             page.wait_for_timeout(150)
-            assert_no_a11y_violations(axe, page, "Modale Nouveau canal (BoWiz)")
+            assert_no_a11y_violations(axe, page, "Modale Nouveau canal (Sombre)")
             page.keyboard.press("Escape")
             page.wait_for_selector("#modal-channel", state="hidden")
 
@@ -175,7 +185,7 @@ def main():
             assert page.get_attribute("#btn-mobile-menu", "aria-expanded") == "false"
 
             browser.close()
-        print("E2E Playwright & Audit Accessibilité complet (3 thèmes + 3 modales + clavier + mobile) : OK")
+        print("E2E Playwright & Audit Accessibilité complet (2 thèmes + 3 modales + clavier + mobile) : OK")
     finally:
         proc.terminate()
         proc.wait(timeout=5)

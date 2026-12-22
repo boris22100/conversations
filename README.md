@@ -1,6 +1,6 @@
 # <img src="app/static/icon.svg" alt="Conversations" width="32" align="absmiddle" /> Conversations
 
-**Conversations** (`v1.2.3`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
+**Conversations** (`v1.2.4`) est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni serveur tiers).
 
 ## Aperçu de l'interface
 
@@ -29,7 +29,7 @@
 ```yaml
 services:
   conversations:
-    image: ghcr.io/boris22100/conversations:1.2.3
+    image: ghcr.io/boris22100/conversations:1.2.4
     container_name: conversations
     restart: unless-stopped
     ports:
