@@ -124,7 +124,7 @@ class ChatViewModel(
         if (started) return@launch
         started = true
         stopped = false
-        loadWorkspace(selectInitialChannel = true)
+        loadWorkspace(selectInitialChannel = true).join()
         if (autoConnectWs) {
             connectWebSocket()
         }
@@ -203,6 +203,30 @@ class ChatViewModel(
             }
         } catch (e: Exception) {
             handleApiError(e)
+        }
+    }
+
+    fun openNotificationTarget(spaceId: Int, channelId: Int): Job = viewModelScope.launch {
+        if (channelId <= 0) return@launch
+        val safeSpace = spaceId.coerceAtLeast(1)
+        storage.lastSpaceId = safeSpace
+        storage.lastChannelId = channelId
+        if (!started) {
+            _uiState.update { it.copy(currentSpaceId = safeSpace) }
+            return@launch
+        }
+        if (_uiState.value.currentSpaceId != safeSpace || _uiState.value.channels.none { it.id == channelId }) {
+            _uiState.update {
+                it.copy(
+                    currentSpaceId = safeSpace,
+                    currentChannelId = null,
+                    messages = emptyList(),
+                    pinnedMessages = emptyList(),
+                )
+            }
+            loadWorkspace(selectInitialChannel = true).join()
+        } else {
+            selectChannel(channelId).join()
         }
     }
 

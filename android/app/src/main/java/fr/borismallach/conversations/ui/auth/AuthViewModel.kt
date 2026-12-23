@@ -517,6 +517,11 @@ class AuthViewModel(
 
     fun logout(): Job = viewModelScope.launch {
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        val upEndpoint = storage.unifiedPushEndpoint
+        if (upEndpoint.isNotBlank()) {
+            runCatching { apiClient.unregisterUnifiedPush(upEndpoint) }
+            storage.unifiedPushEndpoint = ""
+        }
         runCatching { apiClient.logout() }
         storage.clearAccessToken()
         currentToken = null

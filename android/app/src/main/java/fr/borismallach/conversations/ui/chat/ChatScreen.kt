@@ -96,7 +96,15 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import fr.borismallach.conversations.BuildConfig
+import android.os.Build
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import fr.borismallach.conversations.data.model.*
+import fr.borismallach.conversations.push.ActiveChannelTracker
+import fr.borismallach.conversations.push.NotificationHelper
+import fr.borismallach.conversations.push.UnifiedPushManager
+import fr.borismallach.conversations.push.UnifiedPushStatusBus
 import fr.borismallach.conversations.ui.icons.AppIcons
 import fr.borismallach.conversations.ui.theme.ConversationsTheme
 import kotlinx.coroutines.launch
@@ -109,6 +117,7 @@ fun ChatScreen(
     imageLoader: ImageLoader,
     resolveUrl: (String) -> String,
     onToggleTheme: () -> Unit,
+    onDisableUnifiedPush: () -> Unit = {},
     onChangeServer: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -119,6 +128,45 @@ fun ChatScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val listState = rememberLazyListState()
     var actionTargetMessage by remember { mutableStateOf<MessageDto?>(null) }
+    var notificationsModalOpen by remember { mutableStateOf(false) }
+    var hasNotifPermission by remember { mutableStateOf(NotificationHelper.hasNotificationPermission(context)) }
+    val pushStatus by UnifiedPushStatusBus.status.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasNotifPermission = granted || NotificationHelper.hasNotificationPermission(context)
+    }
+
+    LaunchedEffect(state.currentChannelId) {
+        val chId = state.currentChannelId
+        ActiveChannelTracker.activeChannelId = chId
+        if (chId != null && chId > 0) {
+            NotificationHelper.cancelChannelNotification(context, chId)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, state.currentChannelId) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    hasNotifPermission = NotificationHelper.hasNotificationPermission(context)
+                    ActiveChannelTracker.activeChannelId = state.currentChannelId
+                    state.currentChannelId?.let { NotificationHelper.cancelChannelNotification(context, it) }
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    ActiveChannelTracker.activeChannelId = null
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ActiveChannelTracker.activeChannelId = null
+        }
+    }
 
     val pickPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -273,6 +321,12 @@ fun ChatScreen(
                     },
                     onOpenProfile = {
                         viewModel.openProfileModal(true)
+                        scope.launch { drawerState.close() }
+                    },
+                    pushActive = pushStatus.isActive,
+                    onOpenNotifications = {
+                        hasNotifPermission = NotificationHelper.hasNotificationPermission(context)
+                        notificationsModalOpen = true
                         scope.launch { drawerState.close() }
                     },
                     onToggleTheme = onToggleTheme,
@@ -612,6 +666,46 @@ fun ChatScreen(
         )
     }
 
+
+    if (notificationsModalOpen) {
+        val distributors = remember(notificationsModalOpen) { UnifiedPushManager.listDistributors(context) }
+        NotificationSettingsDialog(
+            hasPermission = hasNotifPermission,
+            distributors = distributors,
+            pushStatus = pushStatus,
+            onRequestPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    hasNotifPermission = true
+                }
+            },
+            onEnableDistributor = { pkg ->
+                if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                UnifiedPushManager.enableWithDistributor(context, pkg)
+            },
+            onDisablePush = onDisableUnifiedPush,
+            onTestLocalNotification = {
+                val ch = state.currentChannel
+                NotificationHelper.showPushNotification(
+                    context = context,
+                    payload = UnifiedPushPayload(
+                        title = "Test Conversations${ch?.let { " (#${it.name})" } ?: ""}",
+                        body = "Les notifications UnifiedPush sont opérationnelles.",
+                        channelId = ch?.id ?: 0,
+                        spaceId = state.currentSpaceId,
+                        channelName = ch?.name ?: "",
+                        sender = "Conversations",
+                        mention = true,
+                    ),
+                )
+            },
+            onDismiss = { notificationsModalOpen = false },
+        )
+    }
+
 }
 
 @Composable
@@ -627,6 +721,8 @@ private fun SidebarContent(
     onOpenCreateSpace: () -> Unit,
     onOpenSpaceSettings: () -> Unit,
     onOpenProfile: () -> Unit,
+    pushActive: Boolean,
+    onOpenNotifications: () -> Unit,
     onToggleTheme: () -> Unit,
     onChangeServer: () -> Unit,
     onLogout: () -> Unit,
@@ -941,6 +1037,32 @@ private fun SidebarContent(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.bgElevated)
+                    .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenNotifications)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(AppIcons.Bell, contentDescription = null, tint = if (pushActive) p.online else p.textMain, modifier = Modifier.size(15.dp))
+                    Text(
+                        text = "Notifications push",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.textMain,
+                    )
+                }
+                Text(
+                    text = if (pushActive) "Actif" else "Configurer",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (pushActive) p.online else p.textMuted,
+                )
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
