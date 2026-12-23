@@ -1,0 +1,113 @@
+package fr.borismallach.conversations.data.network
+
+import fr.borismallach.conversations.data.model.AuthRequest
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class ConversationsApiClientTest {
+    private lateinit var server: MockWebServer
+    private var token: String? = null
+    private lateinit var client: ConversationsApiClient
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        client = ConversationsApiClient(
+            baseUrlProvider = { baseUrl },
+            tokenProvider = { token },
+            allowCleartextForTests = true,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    @Test
+    fun loginSendsMobileHeaderAndParsesBearerToken() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "id": 1,
+                      "username": "boris",
+                      "role": "admin",
+                      "access_token": "jwt-demo-token",
+                      "token_type": "bearer"
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        val resp = client.login(AuthRequest("boris", "secret123"))
+        val recorded = server.takeRequest()
+
+        assertEquals("mobile", recorded.getHeader("X-Client-Type"))
+        assertEquals("/api/auth/login", recorded.path)
+        assertEquals("jwt-demo-token", resp.accessToken)
+        assertEquals("boris", resp.username)
+    }
+
+    @Test
+    fun authenticatedRequestIncludesBearerAndParsesSpaces() = runTest {
+        token = "jwt-demo-token"
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    [
+                      {
+                        "id": 1,
+                        "name": "Principal",
+                        "slug": "principal",
+                        "avatar_url": "/api/avatars/abc.webp",
+                        "unread_count": 3
+                      }
+                    ]
+                    """.trimIndent(),
+                ),
+        )
+
+        val spaces = client.getSpaces()
+        val recorded = server.takeRequest()
+
+        assertEquals("Bearer jwt-demo-token", recorded.getHeader("Authorization"))
+        assertEquals(1, spaces.size)
+        assertEquals("/api/avatars/abc.webp", spaces[0].avatarUrl)
+        assertEquals(3, spaces[0].unreadCount)
+    }
+
+    @Test
+    fun apiErrorDetailIsPropagatedInApiException() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(401)
+                .setBody("""{"detail":"Identifiants incorrects."}"""),
+        )
+
+        val result = runCatching { client.getMe() }
+        assertTrue(result.isFailure)
+        val err = result.exceptionOrNull() as ApiException
+        assertEquals(401, err.statusCode)
+        assertEquals("Identifiants incorrects.", err.message)
+    }
+
+    @Test
+    fun normalizeBaseUrlEnforcesHttps() {
+        assertEquals("https://chat.exemple.fr", ConversationsApiClient.normalizeBaseUrl("chat.exemple.fr/"))
+        val httpErr = runCatching { ConversationsApiClient.normalizeBaseUrl("http://chat.exemple.fr") }
+        assertTrue(httpErr.isFailure)
+    }
+}

@@ -1,5 +1,5 @@
 # Données runtime & sauvegardes
-data/
+/data/
 backups/
 *.db
 *.db-shm
