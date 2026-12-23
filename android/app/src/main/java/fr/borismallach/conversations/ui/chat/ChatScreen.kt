@@ -183,6 +183,30 @@ fun ChatScreen(
         }
     }
 
+    val pickUserAvatarLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                readPickedUri(context, uri, maxBytes = 5L * 1024L * 1024L)
+                    .onSuccess { f -> viewModel.uploadUserAvatar(f.filename, f.mimeType, f.bytes) }
+                    .onFailure { err -> viewModel.showError(err.localizedMessage ?: "Image invalide.") }
+            }
+        }
+    }
+
+    val pickSpaceAvatarLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                readPickedUri(context, uri, maxBytes = 5L * 1024L * 1024L)
+                    .onSuccess { f -> viewModel.uploadCurrentSpaceAvatar(f.filename, f.mimeType, f.bytes) }
+                    .onFailure { err -> viewModel.showError(err.localizedMessage ?: "Image invalide.") }
+            }
+        }
+    }
+
     val pickFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -237,6 +261,18 @@ fun ChatScreen(
                     },
                     onOpenCreateChannel = {
                         viewModel.openCreateChannelDialog(true)
+                        scope.launch { drawerState.close() }
+                    },
+                    onOpenCreateSpace = {
+                        viewModel.openCreateSpaceDialog(true)
+                        scope.launch { drawerState.close() }
+                    },
+                    onOpenSpaceSettings = {
+                        viewModel.openSpaceSettingsModal(true)
+                        scope.launch { drawerState.close() }
+                    },
+                    onOpenProfile = {
+                        viewModel.openProfileModal(true)
                         scope.launch { drawerState.close() }
                     },
                     onToggleTheme = onToggleTheme,
@@ -516,6 +552,66 @@ fun ChatScreen(
             onDismiss = { viewModel.openCreateChannelDialog(false) },
         )
     }
+
+    if (state.profileModalOpen) {
+        ProfileSettingsDialog(
+            user = state.currentUser,
+            isSaving = state.isSavingProfile,
+            feedback = state.profileFeedback,
+            totpSetup = state.totpSetupData,
+            backupCodes = state.totpBackupCodes,
+            imageLoader = imageLoader,
+            resolveUrl = resolveUrl,
+            onPickAvatar = {
+                pickUserAvatarLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
+            onDeleteAvatar = viewModel::deleteUserAvatar,
+            onSaveProfile = { name, bio, status, autoAway, curPwd, newPwd ->
+                viewModel.saveProfile(name, bio, status, autoAway, curPwd, newPwd)
+            },
+            onStartTotpSetup = viewModel::startTotpSetup,
+            onVerifyTotp = viewModel::verifyTotpSetup,
+            onDisableTotp = viewModel::disableTotp,
+            onDismiss = { viewModel.openProfileModal(false) },
+        )
+    }
+
+    if (state.createSpaceOpen) {
+        CreateOrJoinSpaceDialog(
+            isSaving = state.isSavingSpace,
+            onCreateSpace = { name, desc, icon -> viewModel.createSpace(name, desc, icon) },
+            onJoinByInvite = { code -> viewModel.joinSpaceByInvite(code) },
+            onDismiss = { viewModel.openCreateSpaceDialog(false) },
+        )
+    }
+
+    val activeSpace = state.currentSpace
+    if (state.spaceModalOpen && activeSpace != null) {
+        SpaceSettingsDialog(
+            space = activeSpace,
+            currentUser = state.currentUser,
+            members = state.spaceMembers,
+            isSaving = state.isSavingSpace,
+            feedback = state.spaceFeedback,
+            imageLoader = imageLoader,
+            resolveUrl = resolveUrl,
+            onPickSpaceAvatar = {
+                pickSpaceAvatarLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
+            onDeleteSpaceAvatar = viewModel::deleteCurrentSpaceAvatar,
+            onSaveSpace = { name, desc, icon -> viewModel.updateCurrentSpace(name, desc, icon) },
+            onAddMember = { uname, role -> viewModel.addSpaceMember(uname, role) },
+            onChangeMemberRole = { uid, role -> viewModel.updateSpaceMemberRole(uid, role) },
+            onRemoveMember = { uid -> viewModel.removeSpaceMember(uid) },
+            onDeleteSpace = viewModel::deleteCurrentSpace,
+            onDismiss = { viewModel.openSpaceSettingsModal(false) },
+        )
+    }
+
 }
 
 @Composable
@@ -528,6 +624,9 @@ private fun SidebarContent(
     onSelectChannel: (Int) -> Unit,
     onOpenDm: (Int) -> Unit,
     onOpenCreateChannel: () -> Unit,
+    onOpenCreateSpace: () -> Unit,
+    onOpenSpaceSettings: () -> Unit,
+    onOpenProfile: () -> Unit,
     onToggleTheme: () -> Unit,
     onChangeServer: () -> Unit,
     onLogout: () -> Unit,
@@ -577,12 +676,41 @@ private fun SidebarContent(
         HorizontalDivider(color = p.border)
 
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(
-                text = (state.currentSpace?.name ?: "PRINCIPAL").uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = p.textMuted,
-                letterSpacing = 0.8.sp,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = (state.currentSpace?.name ?: "PRINCIPAL").uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.textMuted,
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onOpenSpaceSettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(AppIcons.Settings, contentDescription = "Paramètres de l'espace", tint = p.textMuted, modifier = Modifier.size(13.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onOpenCreateSpace),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(AppIcons.Plus, contentDescription = "Créer ou rejoindre un espace", tint = p.textMuted, modifier = Modifier.size(13.dp))
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -846,7 +974,10 @@ private fun SidebarContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenProfile),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

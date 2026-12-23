@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity() {
                                     storage = tokenStore,
                                     currentUser = currentUser,
                                     onSessionExpired = { authViewModel.logout() },
+                                    onTokenRotated = { newTok -> authViewModel.updateSessionToken(newTok) },
+                                    onUserUpdated = { updated -> authViewModel.updateCurrentUser(updated) },
                                 ),
                             )
                             ChatScreen(

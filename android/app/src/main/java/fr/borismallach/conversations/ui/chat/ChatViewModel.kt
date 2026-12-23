@@ -74,6 +74,16 @@ data class ChatUiState(
     val mediaGalleryItems: List<ChannelMediaDto> = emptyList(),
     val isLoadingGallery: Boolean = false,
     val lightboxAttachment: AttachmentDto? = null,
+    val profileModalOpen: Boolean = false,
+    val isSavingProfile: Boolean = false,
+    val profileFeedback: String? = null,
+    val totpSetupData: TotpSetupResponse? = null,
+    val totpBackupCodes: List<String> = emptyList(),
+    val spaceModalOpen: Boolean = false,
+    val createSpaceOpen: Boolean = false,
+    val spaceMembers: List<SpaceMemberDto> = emptyList(),
+    val isSavingSpace: Boolean = false,
+    val spaceFeedback: String? = null,
 ) {
     val currentSpace: SpaceDto? get() = spaces.find { it.id == currentSpaceId } ?: spaces.firstOrNull()
     val currentChannel: ChannelDto? get() = channels.find { it.id == currentChannelId }
@@ -87,6 +97,8 @@ class ChatViewModel(
     currentUser: UserProfile,
     private val autoConnectWs: Boolean = true,
     private val onSessionExpired: () -> Unit = {},
+    private val onTokenRotated: (String) -> Unit = {},
+    private val onUserUpdated: (UserProfile) -> Unit = {},
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -608,6 +620,388 @@ class ChatViewModel(
         }
     }
 
+    // --- Profil, Avatar & 2FA TOTP (Lot 5C) ---
+    fun openProfileModal(open: Boolean) {
+        _uiState.update {
+            it.copy(
+                profileModalOpen = open,
+                profileFeedback = null,
+                totpSetupData = if (open) it.totpSetupData else null,
+                totpBackupCodes = if (open) it.totpBackupCodes else emptyList(),
+            )
+        }
+    }
+
+    private fun applyRotatedTokenIfPresent(newToken: String?) {
+        if (newToken.isNullOrBlank()) return
+        onTokenRotated(newToken)
+        if (autoConnectWs && !stopped) {
+            reconnectJob?.cancel()
+            heartbeatJob?.cancel()
+            webSocket?.close(1000, "token_rotated")
+            webSocket = null
+            connectWebSocket()
+        }
+    }
+
+    fun saveProfile(
+        displayName: String,
+        bio: String,
+        status: String,
+        autoAwayMinutes: Int,
+        currentPassword: String = "",
+        newPassword: String = "",
+    ): Job = viewModelScope.launch {
+        val curUser = _uiState.value.currentUser
+        _uiState.update { it.copy(isSavingProfile = true, profileFeedback = null, errorBanner = null) }
+        try {
+            val res = apiClient.updateProfile(
+                ProfileUpdateRequest(
+                    displayName = displayName.trim(),
+                    bio = bio.trim(),
+                    status = status,
+                    autoAwayMinutes = autoAwayMinutes.coerceIn(0, 240),
+                    vipUserIds = curUser.vipUserIds,
+                    currentPassword = currentPassword.takeIf { newPassword.isNotBlank() },
+                    newPassword = newPassword.takeIf { it.isNotBlank() },
+                ),
+            )
+            applyRotatedTokenIfPresent(res.accessToken)
+            val updated = curUser.copy(
+                displayName = res.displayName,
+                bio = res.bio,
+                status = res.status,
+                autoAwayMinutes = res.autoAwayMinutes,
+                vipUserIds = res.vipUserIds,
+            )
+            onUserUpdated(updated)
+            _uiState.update { cur ->
+                cur.copy(
+                    currentUser = updated,
+                    presenceMap = cur.presenceMap + (updated.id to updated.status),
+                    isSavingProfile = false,
+                    profileFeedback = if (newPassword.isNotBlank()) "Profil et mot de passe mis à jour." else "Profil mis à jour.",
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingProfile = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun uploadUserAvatar(filename: String, mimeType: String, bytes: ByteArray): Job = viewModelScope.launch {
+        if (bytes.isEmpty()) return@launch
+        _uiState.update { it.copy(isSavingProfile = true, profileFeedback = null, errorBanner = null) }
+        try {
+            val updated = apiClient.uploadUserAvatar(filename, mimeType, bytes)
+            onUserUpdated(updated)
+            _uiState.update {
+                it.copy(
+                    currentUser = updated,
+                    isSavingProfile = false,
+                    profileFeedback = "Photo de profil mise à jour.",
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingProfile = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun deleteUserAvatar(): Job = viewModelScope.launch {
+        _uiState.update { it.copy(isSavingProfile = true, profileFeedback = null, errorBanner = null) }
+        try {
+            val updated = apiClient.deleteUserAvatar()
+            onUserUpdated(updated)
+            _uiState.update {
+                it.copy(
+                    currentUser = updated,
+                    isSavingProfile = false,
+                    profileFeedback = "Photo de profil supprimée.",
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingProfile = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun startTotpSetup(): Job = viewModelScope.launch {
+        _uiState.update { it.copy(isSavingProfile = true, profileFeedback = null, errorBanner = null) }
+        try {
+            val setup = apiClient.setup2fa()
+            _uiState.update {
+                it.copy(
+                    isSavingProfile = false,
+                    totpSetupData = setup,
+                    totpBackupCodes = emptyList(),
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingProfile = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun verifyTotpSetup(code: String): Job = viewModelScope.launch {
+        val cleaned = code.replace(" ", "").trim()
+        if (cleaned.isEmpty()) return@launch
+        _uiState.update { it.copy(isSavingProfile = true, profileFeedback = null, errorBanner = null) }
+        try {
+            val res = apiClient.verify2fa(cleaned)
+            applyRotatedTokenIfPresent(res.accessToken)
+            val updated = _uiState.value.currentUser.copy(totpEnabled = res.totpEnabled)
+            onUserUpdated(updated)
+            _uiState.update {
+                it.copy(
+                    currentUser = updated,
+                    isSavingProfile = false,
+                    totpSetupData = null,
+                    totpBackupCodes = res.backupCodes,
+                    profileFeedback = "Double authentification activée. Sauvegarde tes codes de secours.",
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingProfile = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun disableTotp(password: String): Job = viewModelScope.launch {
+        if (password.isEmpty()) return@launch
+        _uiState.update { it.copy(isSavingProfile = true, profileFeedback = null, errorBanner = null) }
+        try {
+            val res = apiClient.disable2fa(password)
+            applyRotatedTokenIfPresent(res.accessToken)
+            val updated = _uiState.value.currentUser.copy(totpEnabled = res.totpEnabled)
+            onUserUpdated(updated)
+            _uiState.update {
+                it.copy(
+                    currentUser = updated,
+                    isSavingProfile = false,
+                    totpSetupData = null,
+                    totpBackupCodes = emptyList(),
+                    profileFeedback = "Double authentification désactivée.",
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingProfile = false) }
+            handleApiError(e)
+        }
+    }
+
+    // --- Espaces : Création, Invitation, Paramètres, Avatar WebP & Membres (Lot 5C) ---
+    fun openCreateSpaceDialog(open: Boolean) {
+        _uiState.update { it.copy(createSpaceOpen = open, spaceFeedback = null, errorBanner = null) }
+    }
+
+    fun createSpace(name: String, description: String, icon: String): Job = viewModelScope.launch {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return@launch
+        _uiState.update { it.copy(isSavingSpace = true, spaceFeedback = null, errorBanner = null) }
+        try {
+            val created = apiClient.createSpace(SpaceCreateRequest(cleanName, description.trim(), icon.trim()))
+            _uiState.update { cur ->
+                cur.copy(
+                    spaces = cur.spaces + created,
+                    createSpaceOpen = false,
+                    isSavingSpace = false,
+                )
+            }
+            selectSpace(created.id).join()
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingSpace = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun joinSpaceByInvite(code: String): Job = viewModelScope.launch {
+        val cleaned = code.trim()
+        if (cleaned.isEmpty()) return@launch
+        _uiState.update { it.copy(isSavingSpace = true, spaceFeedback = null, errorBanner = null) }
+        try {
+            val res = apiClient.joinSpaceByInvite(cleaned)
+            val targetId = res.space?.id
+            _uiState.update { it.copy(createSpaceOpen = false, isSavingSpace = false) }
+            if (targetId != null && targetId != _uiState.value.currentSpaceId) {
+                selectSpace(targetId).join()
+            } else {
+                loadWorkspace(selectInitialChannel = false).join()
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingSpace = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun openSpaceSettingsModal(open: Boolean) {
+        _uiState.update {
+            it.copy(
+                spaceModalOpen = open,
+                spaceFeedback = null,
+                errorBanner = null,
+            )
+        }
+        if (open) {
+            loadSpaceMembers(_uiState.value.currentSpaceId)
+        }
+    }
+
+    fun loadSpaceMembers(spaceId: Int = _uiState.value.currentSpaceId): Job = viewModelScope.launch {
+        try {
+            val members = apiClient.getSpaceMembers(spaceId)
+            _uiState.update { it.copy(spaceMembers = members) }
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
+    fun updateCurrentSpace(name: String, description: String, icon: String): Job = viewModelScope.launch {
+        val spId = _uiState.value.currentSpaceId
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return@launch
+        _uiState.update { it.copy(isSavingSpace = true, spaceFeedback = null, errorBanner = null) }
+        try {
+            val res = apiClient.updateSpace(spId, SpaceUpdateRequest(cleanName, description.trim(), icon.trim()))
+            _uiState.update { cur ->
+                cur.copy(
+                    spaces = cur.spaces.map { sp ->
+                        if (sp.id == spId) {
+                            sp.copy(name = res.name, description = res.description, icon = res.icon, avatarUrl = res.avatarUrl)
+                        } else sp
+                    },
+                    isSavingSpace = false,
+                    spaceFeedback = "Espace mis à jour.",
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingSpace = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun uploadCurrentSpaceAvatar(filename: String, mimeType: String, bytes: ByteArray): Job = viewModelScope.launch {
+        val spId = _uiState.value.currentSpaceId
+        if (bytes.isEmpty()) return@launch
+        _uiState.update { it.copy(isSavingSpace = true, spaceFeedback = null, errorBanner = null) }
+        try {
+            val res = apiClient.uploadSpaceAvatar(spId, filename, mimeType, bytes)
+            _uiState.update { cur ->
+                cur.copy(
+                    spaces = cur.spaces.map { sp -> if (sp.id == spId) sp.copy(avatarUrl = res.avatarUrl) else sp },
+                    isSavingSpace = false,
+                    spaceFeedback = "Image d'espace mise à jour.",
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingSpace = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun deleteCurrentSpaceAvatar(): Job = viewModelScope.launch {
+        val spId = _uiState.value.currentSpaceId
+        _uiState.update { it.copy(isSavingSpace = true, spaceFeedback = null, errorBanner = null) }
+        try {
+            apiClient.deleteSpaceAvatar(spId)
+            _uiState.update { cur ->
+                cur.copy(
+                    spaces = cur.spaces.map { sp -> if (sp.id == spId) sp.copy(avatarUrl = "") else sp },
+                    isSavingSpace = false,
+                    spaceFeedback = "Image d'espace supprimée.",
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingSpace = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun addSpaceMember(username: String, role: String = "member"): Job = viewModelScope.launch {
+        val spId = _uiState.value.currentSpaceId
+        val cleaned = username.trim().lstripAt()
+        if (cleaned.isEmpty()) return@launch
+        _uiState.update { it.copy(isSavingSpace = true, spaceFeedback = null, errorBanner = null) }
+        try {
+            apiClient.addSpaceMember(spId, cleaned, role)
+            val members = apiClient.getSpaceMembers(spId)
+            val users = runCatching { apiClient.getUsers(spId) }.getOrDefault(_uiState.value.users)
+            _uiState.update { cur ->
+                cur.copy(
+                    spaceMembers = members,
+                    users = users,
+                    spaces = cur.spaces.map { sp -> if (sp.id == spId) sp.copy(memberCount = members.size) else sp },
+                    isSavingSpace = false,
+                    spaceFeedback = "@$cleaned ajouté à l'espace.",
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingSpace = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun updateSpaceMemberRole(targetUserId: Int, role: String): Job = viewModelScope.launch {
+        val spId = _uiState.value.currentSpaceId
+        _uiState.update { it.copy(isSavingSpace = true, spaceFeedback = null, errorBanner = null) }
+        try {
+            apiClient.updateSpaceMemberRole(spId, targetUserId, role)
+            val members = apiClient.getSpaceMembers(spId)
+            _uiState.update { it.copy(spaceMembers = members, isSavingSpace = false, spaceFeedback = "Rôle mis à jour.") }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingSpace = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun removeSpaceMember(targetUserId: Int): Job = viewModelScope.launch {
+        val spId = _uiState.value.currentSpaceId
+        val isSelf = targetUserId == _uiState.value.currentUser.id
+        _uiState.update { it.copy(isSavingSpace = true, spaceFeedback = null, errorBanner = null) }
+        try {
+            apiClient.removeSpaceMember(spId, targetUserId)
+            if (isSelf) {
+                _uiState.update { it.copy(spaceModalOpen = false, isSavingSpace = false) }
+                selectSpace(1).join()
+            } else {
+                val members = apiClient.getSpaceMembers(spId)
+                _uiState.update { cur ->
+                    cur.copy(
+                        spaceMembers = members,
+                        spaces = cur.spaces.map { sp -> if (sp.id == spId) sp.copy(memberCount = members.size) else sp },
+                        isSavingSpace = false,
+                        spaceFeedback = "Membre retiré.",
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingSpace = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun deleteCurrentSpace(): Job = viewModelScope.launch {
+        val spId = _uiState.value.currentSpaceId
+        if (spId == 1) return@launch
+        _uiState.update { it.copy(isSavingSpace = true, spaceFeedback = null, errorBanner = null) }
+        try {
+            apiClient.deleteSpace(spId)
+            _uiState.update { cur ->
+                cur.copy(
+                    spaces = cur.spaces.filterNot { it.id == spId },
+                    spaceModalOpen = false,
+                    isSavingSpace = false,
+                )
+            }
+            selectSpace(1).join()
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSavingSpace = false) }
+            handleApiError(e)
+        }
+    }
+
+    private fun String.lstripAt(): String = if (startsWith("@")) substring(1) else this
+
     fun setSearchOpen(open: Boolean) {
         _uiState.update {
             it.copy(
@@ -986,6 +1380,8 @@ class ChatViewModel(
             storage: SessionStorage,
             currentUser: UserProfile,
             onSessionExpired: () -> Unit,
+            onTokenRotated: (String) -> Unit = {},
+            onUserUpdated: (UserProfile) -> Unit = {},
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -995,6 +1391,8 @@ class ChatViewModel(
                     currentUser = currentUser,
                     autoConnectWs = true,
                     onSessionExpired = onSessionExpired,
+                    onTokenRotated = onTokenRotated,
+                    onUserUpdated = onUserUpdated,
                 ) as T
         }
     }

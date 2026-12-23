@@ -504,6 +504,17 @@ class AuthViewModel(
         }
     }
 
+    fun updateSessionToken(newToken: String) {
+        val cleaned = newToken.trim()
+        if (cleaned.isEmpty()) return
+        storage.saveAccessToken(cleaned)
+        currentToken = cleaned
+    }
+
+    fun updateCurrentUser(user: UserProfile) {
+        _uiState.update { it.copy(currentUser = user) }
+    }
+
     fun logout(): Job = viewModelScope.launch {
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         runCatching { apiClient.logout() }
