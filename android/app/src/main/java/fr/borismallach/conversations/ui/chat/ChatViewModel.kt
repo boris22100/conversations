@@ -132,6 +132,13 @@ class ChatViewModel(
         super.onCleared()
     }
 
+    fun showError(message: String) {
+        _uiState.update { it.copy(errorBanner = message) }
+    }
+
+    suspend fun downloadAttachmentBytes(attachmentId: Int): ByteArray =
+        apiClient.downloadBytes("/api/files/$attachmentId")
+
     fun clearError() {
         _uiState.update { it.copy(errorBanner = null) }
     }

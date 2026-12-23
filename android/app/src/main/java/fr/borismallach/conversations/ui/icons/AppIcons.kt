@@ -332,4 +332,16 @@ object AppIcons {
     val ChevronUp: ImageVector by lazy {
         strokeIcon("ChevronUp", "M18,15 L12,9 L6,15")
     }
+
+    val Play: ImageVector by lazy {
+        strokeIcon("Play", "M6,4 L20,12 L6,20 Z")
+    }
+
+    val Pause: ImageVector by lazy {
+        strokeIcon("Pause", "M7,5 H10 V19 H7 Z", "M14,5 H17 V19 H14 Z")
+    }
+
+    val Stop: ImageVector by lazy {
+        strokeIcon("Stop", "M6,6 H18 V18 H6 Z")
+    }
 }

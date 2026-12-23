@@ -2,7 +2,10 @@ package fr.borismallach.conversations.ui.chat
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -65,6 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -125,6 +129,57 @@ fun ChatScreen(
                     .onSuccess { f -> viewModel.uploadAttachment(f.filename, f.mimeType, f.bytes, isVoice = false) }
                     .onFailure { err -> viewModel.clearError(); /* affiché si besoin */ }
             }
+        }
+    }
+
+    val voicePlayer = remember(viewModel) {
+        VoiceNotePlayer(
+            cacheRootDir = context.cacheDir,
+            scope = scope,
+            downloadBytes = viewModel::downloadAttachmentBytes,
+            onError = viewModel::showError,
+        )
+    }
+    val voicePlaybackState by voicePlayer.state.collectAsStateWithLifecycle()
+
+    val voiceRecorder = remember(context) {
+        VoiceNoteRecorder(context = context, scope = scope)
+    }
+    val voiceRecordingState by voiceRecorder.state.collectAsStateWithLifecycle()
+
+    DisposableEffect(voicePlayer, voiceRecorder) {
+        onDispose {
+            voicePlayer.release()
+            voiceRecorder.cancel()
+        }
+    }
+
+    val startVoiceRecording: () -> Unit = {
+        voicePlayer.release()
+        voiceRecorder.start().onFailure { err ->
+            viewModel.showError("Micro indisponible : ${err.localizedMessage ?: "erreur"}")
+        }
+    }
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startVoiceRecording()
+        } else {
+            viewModel.showError("Permission microphone refusée pour enregistrer un message vocal.")
+        }
+    }
+
+    val requestOrStartRecording: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            startVoiceRecording()
+        } else {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -223,6 +278,17 @@ fun ChatScreen(
                     },
                     onPickFile = { pickFileLauncher.launch(arrayOf("*/*")) },
                     onOpenCreatePoll = { viewModel.openCreatePollDialog(true) },
+                    isRecording = voiceRecordingState.isRecording,
+                    recordingSec = voiceRecordingState.elapsedSec,
+                    onStartRecording = requestOrStartRecording,
+                    onCancelRecording = voiceRecorder::cancel,
+                    onSendRecording = {
+                        scope.launch {
+                            voiceRecorder.stopAndRead()
+                                .onSuccess { f -> viewModel.uploadAttachment(f.filename, f.mimeType, f.bytes, isVoice = true) }
+                                .onFailure { err -> viewModel.showError(err.localizedMessage ?: "Enregistrement vocal annulé.") }
+                        }
+                    },
                     onSend = viewModel::sendComposer,
                 )
             },
@@ -369,6 +435,10 @@ fun ChatScreen(
                                         onOpenImage = { att -> viewModel.openLightbox(att) },
                                         onVotePoll = { pollId, optId -> viewModel.votePoll(pollId, optId) },
                                         onClosePoll = { pollId -> viewModel.closePoll(pollId) },
+                                        voicePlayback = voicePlaybackState,
+                                        onToggleVoicePlay = { att -> voicePlayer.togglePlay(att) },
+                                        onSeekVoice = { attId, frac -> voicePlayer.seekToFraction(attId, frac) },
+                                        onCycleVoiceSpeed = voicePlayer::cycleSpeed,
                                         onOpenUrl = { url ->
                                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                                         },
@@ -1049,6 +1119,10 @@ private fun MessageItemRow(
     onOpenImage: (AttachmentDto) -> Unit,
     onVotePoll: (Int, Int) -> Unit,
     onClosePoll: (Int) -> Unit,
+    voicePlayback: VoicePlaybackState,
+    onToggleVoicePlay: (AttachmentDto) -> Unit,
+    onSeekVoice: (Int, Float) -> Unit,
+    onCycleVoiceSpeed: () -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     val p = ConversationsTheme.palette
@@ -1191,19 +1265,13 @@ private fun MessageItemRow(
                         )
                     }
                     att.isVoice || att.mimeType.startsWith("audio/") -> {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(p.bgInput)
-                                .border(1.dp, p.border, RoundedCornerShape(12.dp))
-                                .clickable { onOpenUrl(url) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(AppIcons.Mic, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
-                            Text("Message vocal (${formatBytes(att.size)})", style = MaterialTheme.typography.bodySmall, color = p.textMain)
-                        }
+                        VoiceNotePlayerCard(
+                            attachment = att,
+                            playback = voicePlayback,
+                            onTogglePlay = { onToggleVoicePlay(att) },
+                            onSeek = { frac -> onSeekVoice(att.id, frac) },
+                            onCycleSpeed = onCycleVoiceSpeed,
+                        )
                     }
                     else -> {
                         Row(
@@ -1280,6 +1348,11 @@ private fun ChatComposerArea(
     onPickPhoto: () -> Unit,
     onPickFile: () -> Unit,
     onOpenCreatePoll: () -> Unit,
+    isRecording: Boolean,
+    recordingSec: Int,
+    onStartRecording: () -> Unit,
+    onCancelRecording: () -> Unit,
+    onSendRecording: () -> Unit,
     onSend: () -> Unit,
 ) {
     val p = ConversationsTheme.palette
@@ -1381,6 +1454,7 @@ private fun ChatComposerArea(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1424,6 +1498,19 @@ private fun ChatComposerArea(
                     Icon(AppIcons.Poll, contentDescription = "Sondage", tint = p.textMuted, modifier = Modifier.size(14.dp))
                     Text("Sondage", style = MaterialTheme.typography.labelSmall, color = p.textMuted)
                 }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isRecording) p.dangerSoft else p.bgInput)
+                        .border(1.dp, if (isRecording) p.danger else p.border, RoundedCornerShape(8.dp))
+                        .clickable(enabled = !state.isUploading && !isRecording, onClick = onStartRecording)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(AppIcons.Mic, contentDescription = "Note vocale", tint = if (isRecording) p.danger else p.textMuted, modifier = Modifier.size(14.dp))
+                    Text("Vocal", style = MaterialTheme.typography.labelSmall, color = if (isRecording) p.danger else p.textMuted)
+                }
                 if (state.isUploading) {
                     Spacer(modifier = Modifier.weight(1f))
                     CircularProgressIndicator(modifier = Modifier.size(15.dp), color = p.accent, strokeWidth = 2.dp)
@@ -1431,7 +1518,13 @@ private fun ChatComposerArea(
             }
         }
 
-        Row(
+        if (isRecording) {
+            VoiceRecordingBar(
+                elapsedSec = recordingSec,
+                onCancel = onCancelRecording,
+                onSend = onSendRecording,
+            )
+        } else Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 8.dp),
