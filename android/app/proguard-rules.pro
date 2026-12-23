@@ -1,5 +1,5 @@
 # kotlinx.serialization
--keepattributes *Annotation*, InnerClasses
+-keepattributes *Annotation*, InnerClasses, Signature
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
@@ -14,7 +14,17 @@
 -keepclasseswithmembers class fr.borismallach.conversations.data.model.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep class fr.borismallach.conversations.data.model.FlexibleBooleanSerializer { *; }
+-keep class fr.borismallach.conversations.data.model.PollOptionSerializer { *; }
 
-# OkHttp
+# UnifiedPush connector & service
+-keep class fr.borismallach.conversations.push.ConversationsPushService { *; }
+-keep class org.unifiedpush.** { *; }
+-dontwarn org.unifiedpush.**
+
+# OkHttp / Coil
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

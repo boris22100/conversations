@@ -2,6 +2,22 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.3.0] - 2026-12-23
+
+### Nouveautés — Application native Android (`android/`)
+- **Client 100 % natif Kotlin + Jetpack Compose (`targetSdk = 36`, Edge-to-Edge, conformité 16 Ko)** aligné sur le design system Web (thèmes Sombre/Clair issus de `input.css` et icônes vectorielles monochromes).
+- **Multi-serveurs & Authentification sécurisée** : sélection d'instance HTTPS, stockage chiffré Android Keystore (`AES-256-GCM`), connexion/inscription par invitation, 2FA TOTP (et codes de secours) et SSO OIDC via Android Custom Tabs (`conversations://auth/callback`).
+- **Messagerie temps réel** : rail d'Espaces (image WebP / emoji / initiales + compteurs), tiroir canaux publics/privés/DM avec présence, WebSocket `/ws` avec reconnexion exponentielle + `/api/sync`, file d'attente hors-ligne (*Outbox* persistante), Markdown/`@mentions`, réponses, épingles, réactions, recherche plein texte FTS5 et visioconférence Jitsi.
+- **Médias, Vocaux & Sondages** : Photo Picker Android, envoi de fichiers, galerie médias du canal, visionneuse plein écran zoomable, enregistrement de notes vocales (AAC/M4A) avec lecteur intégré (`1x` / `1.5x` / `2x`), création/vote/clôture de sondages natifs.
+- **Gestion Profil & Espaces** : modale Profil (avatar, statut, bio, mot de passe, configuration 2FA TOTP avec rotation transparente du jeton Bearer) et modale Espace (création, invitation, upload image WebP, gestion des membres).
+- **Notifications souveraines UnifiedPush** : connecteur `org.unifiedpush.android:connector:3.3.6`, canaux Android dédiés (*Messages* / *Mentions & DM*), permission `POST_NOTIFICATIONS` et ouverture directe du canal ciblé.
+- **CI/CD Android** : workflow `.github/workflows/android.yml` construisant et signant automatiquement un **APK** (installation directe / Obtainium) et un **AAB** (Google Play Console) vérifiés par `apksigner` avec empreintes `SHA256SUMS` attachées aux releases GitHub.
+
+### Nouveautés — API Backend Mobile (FastAPI & SQLite `v9`)
+- **Authentification `Authorization: Bearer <jwt>`** sur REST et WebSocket `/ws` (compatible `token_version`, rotation Bearer sur changement de mot de passe et 2FA pour les clients `X-Client-Type: mobile`).
+- **OIDC mobile à usage unique** : `GET /api/auth/oidc/login?client=mobile` + `POST /api/auth/oidc/exchange` (TTL 60 s).
+- **Transport UnifiedPush durci SSRF** : migration SQLite `v9` (`unifiedpush_subscriptions`), endpoints `GET/POST /api/push/unifiedpush` et `POST /api/push/unifiedpush/unsubscribe`, filtrage HTTPS + blocage des IP privées/locales, dispatch unifié avec règles de sourdine / mode occupé / VIP / `@mentions` et purge auto sur `404`/`410`.
+
 ## [1.2.6] - 2026-12-23
 
 ### Correctifs — Base de données
