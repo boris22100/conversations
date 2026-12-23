@@ -66,6 +66,14 @@ data class ChatUiState(
     val isCreatingChannel: Boolean = false,
     val errorBanner: String? = null,
     val pendingJitsiUrl: String? = null,
+    val isUploading: Boolean = false,
+    val createPollOpen: Boolean = false,
+    val isCreatingPoll: Boolean = false,
+    val mediaGalleryOpen: Boolean = false,
+    val mediaGalleryKind: String = "all",
+    val mediaGalleryItems: List<ChannelMediaDto> = emptyList(),
+    val isLoadingGallery: Boolean = false,
+    val lightboxAttachment: AttachmentDto? = null,
 ) {
     val currentSpace: SpaceDto? get() = spaces.find { it.id == currentSpaceId } ?: spaces.firstOrNull()
     val currentChannel: ChannelDto? get() = channels.find { it.id == currentChannelId }
@@ -469,6 +477,130 @@ class ChatViewModel(
         }
     }
 
+    // --- Médias, Visionneuse & Sondages (Lot 5A) ---
+    fun uploadAttachment(
+        filename: String,
+        mimeType: String,
+        bytes: ByteArray,
+        isVoice: Boolean = false,
+    ): Job = viewModelScope.launch {
+        val chId = _uiState.value.currentChannelId ?: return@launch
+        if (bytes.isEmpty()) return@launch
+        val caption = if (isVoice) "" else _uiState.value.composerText.trim()
+        _uiState.update { it.copy(isUploading = true, errorBanner = null) }
+        try {
+            val created = apiClient.uploadChannelFile(
+                channelId = chId,
+                filename = filename,
+                mimeType = mimeType,
+                bytes = bytes,
+                content = caption,
+                isVoice = isVoice,
+            )
+            _uiState.update { cur ->
+                val exists = cur.messages.any { it.id == created.id }
+                cur.copy(
+                    isUploading = false,
+                    composerText = if (isVoice) cur.composerText else "",
+                    messages = if (exists || cur.currentChannelId != created.channelId) cur.messages else cur.messages + created,
+                )
+            }
+            if (created.id > latestSyncId) latestSyncId = created.id
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isUploading = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun openLightbox(attachment: AttachmentDto?) {
+        _uiState.update { it.copy(lightboxAttachment = attachment) }
+    }
+
+    fun openMediaGallery(open: Boolean) {
+        _uiState.update {
+            it.copy(
+                mediaGalleryOpen = open,
+                mediaGalleryKind = if (open) "all" else it.mediaGalleryKind,
+                mediaGalleryItems = if (open) it.mediaGalleryItems else emptyList(),
+            )
+        }
+        if (open) loadMediaGallery("all")
+    }
+
+    fun loadMediaGallery(kind: String = _uiState.value.mediaGalleryKind): Job = viewModelScope.launch {
+        val chId = _uiState.value.currentChannelId ?: return@launch
+        _uiState.update { it.copy(mediaGalleryKind = kind, isLoadingGallery = true, errorBanner = null) }
+        try {
+            val items = apiClient.getChannelMedia(chId, kind = kind, limit = 80)
+            _uiState.update { it.copy(mediaGalleryItems = items, isLoadingGallery = false) }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isLoadingGallery = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun openCreatePollDialog(open: Boolean) {
+        _uiState.update { it.copy(createPollOpen = open, errorBanner = null) }
+    }
+
+    fun createPoll(question: String, options: List<String>, multiple: Boolean): Job = viewModelScope.launch {
+        val chId = _uiState.value.currentChannelId ?: return@launch
+        val cleanQ = question.trim()
+        val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+        if (cleanQ.isEmpty() || cleanOpts.size < 2) {
+            _uiState.update { it.copy(errorBanner = "Un sondage nécessite une question et au moins 2 options distinctes.") }
+            return@launch
+        }
+        _uiState.update { it.copy(isCreatingPoll = true, errorBanner = null) }
+        try {
+            val created = apiClient.createPoll(chId, PollCreateRequest(cleanQ, cleanOpts, multiple))
+            _uiState.update { cur ->
+                val exists = cur.messages.any { it.id == created.id }
+                cur.copy(
+                    isCreatingPoll = false,
+                    createPollOpen = false,
+                    messages = if (exists || cur.currentChannelId != created.channelId) cur.messages else cur.messages + created,
+                )
+            }
+            if (created.id > latestSyncId) latestSyncId = created.id
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isCreatingPoll = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun votePoll(pollId: Int, optionId: Int): Job = viewModelScope.launch {
+        try {
+            val res = apiClient.votePoll(pollId, optionId)
+            val updatedPoll = res.poll ?: return@launch
+            _uiState.update { cur ->
+                cur.copy(
+                    messages = cur.messages.map { m ->
+                        if (m.poll?.id == pollId) m.copy(poll = updatedPoll) else m
+                    },
+                )
+            }
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
+    fun closePoll(pollId: Int): Job = viewModelScope.launch {
+        try {
+            val res = apiClient.closePoll(pollId)
+            val updatedPoll = res.poll ?: return@launch
+            _uiState.update { cur ->
+                cur.copy(
+                    messages = cur.messages.map { m ->
+                        if (m.poll?.id == pollId) m.copy(poll = updatedPoll) else m
+                    },
+                )
+            }
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
     fun setSearchOpen(open: Boolean) {
         _uiState.update {
             it.copy(
@@ -673,6 +805,18 @@ class ChatViewModel(
                 _uiState.update { cur ->
                     cur.copy(
                         messages = cur.messages.map { m -> if (m.id == msgId) m.copy(reactions = parsed) else m },
+                    )
+                }
+            }
+            "poll_update" -> {
+                val msgId = root["message_id"]?.jsonPrimitive?.intOrNull ?: return
+                val pollEl = root["poll"] ?: return
+                val updatedPoll = runCatching {
+                    apiClient.json.decodeFromJsonElement<PollDto>(pollEl)
+                }.getOrNull() ?: return
+                _uiState.update { cur ->
+                    cur.copy(
+                        messages = cur.messages.map { m -> if (m.id == msgId) m.copy(poll = updatedPoll) else m },
                     )
                 }
             }

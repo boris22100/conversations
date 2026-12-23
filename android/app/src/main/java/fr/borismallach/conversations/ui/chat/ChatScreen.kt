@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -113,6 +116,29 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     var actionTargetMessage by remember { mutableStateOf<MessageDto?>(null) }
 
+    val pickPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                readPickedUri(context, uri)
+                    .onSuccess { f -> viewModel.uploadAttachment(f.filename, f.mimeType, f.bytes, isVoice = false) }
+                    .onFailure { err -> viewModel.clearError(); /* affiché si besoin */ }
+            }
+        }
+    }
+
+    val pickFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                readPickedUri(context, uri)
+                    .onSuccess { f -> viewModel.uploadAttachment(f.filename, f.mimeType, f.bytes, isVoice = false) }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.start()
     }
@@ -179,6 +205,7 @@ fun ChatScreen(
                     wsState = state.wsState,
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                     onToggleMute = viewModel::toggleCurrentChannelMute,
+                    onOpenGallery = { viewModel.openMediaGallery(true) },
                     onOpenSearch = { viewModel.setSearchOpen(true) },
                     onStartJitsi = viewModel::startJitsi,
                 )
@@ -189,6 +216,13 @@ fun ChatScreen(
                     onTextChange = viewModel::updateComposerText,
                     onInsertMention = viewModel::insertMention,
                     onCancelMode = viewModel::cancelComposerMode,
+                    onPickPhoto = {
+                        pickPhotoLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    onPickFile = { pickFileLauncher.launch(arrayOf("*/*")) },
+                    onOpenCreatePoll = { viewModel.openCreatePollDialog(true) },
                     onSend = viewModel::sendComposer,
                 )
             },
@@ -323,6 +357,7 @@ fun ChatScreen(
                                     MessageItemRow(
                                         message = msg,
                                         currentUserId = state.currentUser.id,
+                                        currentUserRole = state.currentUser.role,
                                         imageLoader = imageLoader,
                                         resolveUrl = resolveUrl,
                                         onLongPress = { actionTargetMessage = msg },
@@ -331,6 +366,9 @@ fun ChatScreen(
                                             val idx = state.messages.indexOfFirst { it.id == replyId }
                                             if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
                                         },
+                                        onOpenImage = { att -> viewModel.openLightbox(att) },
+                                        onVotePoll = { pollId, optId -> viewModel.votePoll(pollId, optId) },
+                                        onClosePoll = { pollId -> viewModel.closePoll(pollId) },
                                         onOpenUrl = { url ->
                                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                                         },
@@ -798,6 +836,7 @@ private fun ChatTopBar(
     wsState: WsConnectionState,
     onOpenDrawer: () -> Unit,
     onToggleMute: () -> Unit,
+    onOpenGallery: () -> Unit,
     onOpenSearch: () -> Unit,
     onStartJitsi: () -> Unit,
 ) {
@@ -876,6 +915,20 @@ private fun ChatTopBar(
                             tint = if (channel.muted) p.textMuted else p.textMain,
                             modifier = Modifier.size(16.dp),
                         )
+                    }
+                }
+
+                if (channel != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(p.bgInput)
+                            .border(1.dp, p.border, CircleShape)
+                            .clickable(onClick = onOpenGallery),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(AppIcons.ImageGallery, contentDescription = "Médias du canal", tint = p.textMain, modifier = Modifier.size(16.dp))
                     }
                 }
 
@@ -987,11 +1040,15 @@ private fun PinnedMessagesBar(
 private fun MessageItemRow(
     message: MessageDto,
     currentUserId: Int,
+    currentUserRole: String,
     imageLoader: ImageLoader,
     resolveUrl: (String) -> String,
     onLongPress: () -> Unit,
     onToggleReaction: (String) -> Unit,
     onJumpToReply: (Int) -> Unit,
+    onOpenImage: (AttachmentDto) -> Unit,
+    onVotePoll: (Int, Int) -> Unit,
+    onClosePoll: (Int) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     val p = ConversationsTheme.palette
@@ -1130,7 +1187,7 @@ private fun MessageItemRow(
                                 .heightIn(min = 120.dp, max = 240.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .border(1.dp, p.border, RoundedCornerShape(14.dp))
-                                .clickable { onOpenUrl(url) },
+                                .clickable { onOpenImage(att) },
                         )
                     }
                     att.isVoice || att.mimeType.startsWith("audio/") -> {
@@ -1174,34 +1231,13 @@ private fun MessageItemRow(
 
             val poll = message.poll
             if (poll != null) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(p.bgSurface)
-                        .border(1.dp, p.border, RoundedCornerShape(14.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(AppIcons.Poll, contentDescription = null, tint = p.accent, modifier = Modifier.size(15.dp))
-                        Text(poll.question, style = MaterialTheme.typography.titleSmall, color = p.textMain)
-                    }
-                    poll.options.forEach { opt ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (opt.voted) p.accentSoft else p.bgInput)
-                                .border(1.dp, if (opt.voted) p.accent else p.border, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(opt.label, style = MaterialTheme.typography.bodySmall, color = p.textMain)
-                            Text("${opt.votes}", style = MaterialTheme.typography.labelSmall, color = p.textMuted)
-                        }
-                    }
-                }
+                InteractivePollCard(
+                    poll = poll,
+                    currentUserId = currentUserId,
+                    currentUserRole = currentUserRole,
+                    onVote = { optId -> onVotePoll(poll.id, optId) },
+                    onClose = { onClosePoll(poll.id) },
+                )
             }
 
             if (message.reactions.isNotEmpty()) {
@@ -1241,6 +1277,9 @@ private fun ChatComposerArea(
     onTextChange: (String) -> Unit,
     onInsertMention: (String) -> Unit,
     onCancelMode: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onPickFile: () -> Unit,
+    onOpenCreatePoll: () -> Unit,
     onSend: () -> Unit,
 ) {
     val p = ConversationsTheme.palette
@@ -1334,6 +1373,60 @@ private fun ChatComposerArea(
                 }
                 IconButton(onClick = onCancelMode, modifier = Modifier.size(24.dp)) {
                     Icon(AppIcons.Close, contentDescription = "Annuler", tint = p.textMuted, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+
+        if (state.currentChannel != null && state.editingMessage == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.bgInput)
+                        .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                        .clickable(enabled = !state.isUploading, onClick = onPickPhoto)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(AppIcons.ImageGallery, contentDescription = "Photo", tint = p.textMuted, modifier = Modifier.size(14.dp))
+                    Text("Photo", style = MaterialTheme.typography.labelSmall, color = p.textMuted)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.bgInput)
+                        .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                        .clickable(enabled = !state.isUploading, onClick = onPickFile)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(AppIcons.Paperclip, contentDescription = "Fichier", tint = p.textMuted, modifier = Modifier.size(14.dp))
+                    Text("Fichier", style = MaterialTheme.typography.labelSmall, color = p.textMuted)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.bgInput)
+                        .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                        .clickable(enabled = !state.isUploading, onClick = onOpenCreatePoll)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(AppIcons.Poll, contentDescription = "Sondage", tint = p.textMuted, modifier = Modifier.size(14.dp))
+                    Text("Sondage", style = MaterialTheme.typography.labelSmall, color = p.textMuted)
+                }
+                if (state.isUploading) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    CircularProgressIndicator(modifier = Modifier.size(15.dp), color = p.accent, strokeWidth = 2.dp)
                 }
             }
         }
