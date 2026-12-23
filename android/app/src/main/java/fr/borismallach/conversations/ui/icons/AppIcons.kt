@@ -234,4 +234,102 @@ object AppIcons {
     val Close: ImageVector by lazy {
         strokeIcon("Close", "M18,6 L6,18", "M6,6 L18,18")
     }
+
+    val Eye: ImageVector by lazy {
+        strokeIcon(
+            "Eye",
+            "M2,12 C5,6 9,4 12,4 C15,4 19,6 22,12 C19,18 15,20 12,20 C9,20 5,18 2,12 Z",
+            "M9,12 A3,3 0 1,0 15,12 A3,3 0 1,0 9,12",
+        )
+    }
+
+    val EyeOff: ImageVector by lazy {
+        strokeIcon(
+            "EyeOff",
+            "M10.73,5.08 A10.43,10.43 0 0,1 12,5 C19,5 22,12 22,12 A18.45,18.45 0 0,1 19.84,15.19",
+            "M6.61,6.61 A13.52,13.52 0 0,0 2,12 C2,12 5,19 12,19 A9.74,9.74 0 0,0 17.39,17.39",
+            "M9.9,9.9 A3,3 0 0,0 14.1,14.1",
+            "M2,2 L22,22",
+        )
+    }
+
+    val Server: ImageVector by lazy {
+        strokeIcon(
+            "Server",
+            "M4,4 H20 A2,2 0 0,1 22,6 V8 A2,2 0 0,1 20,10 H4 A2,2 0 0,1 2,8 V6 A2,2 0 0,1 4,4 Z",
+            "M4,14 H20 A2,2 0 0,1 22,16 V18 A2,2 0 0,1 20,20 H4 A2,2 0 0,1 2,18 V16 A2,2 0 0,1 4,14 Z",
+            "M6,7 H6.01",
+            "M6,17 H6.01",
+        )
+    }
+
+    val ArrowLeft: ImageVector by lazy {
+        strokeIcon("ArrowLeft", "M19,12 H5", "M12,19 L5,12 L12,5")
+    }
+
+    val ArrowRight: ImageVector by lazy {
+        strokeIcon("ArrowRight", "M5,12 H19", "M12,5 L19,12 L12,19")
+    }
+
+    val Key: ImageVector by lazy {
+        strokeIcon(
+            "Key",
+            "M3,12 A4,4 0 1,0 11,12 A4,4 0 1,0 3,12",
+            "M11,12 H21",
+            "M17,12 V15",
+            "M20,12 V15",
+        )
+    }
+
+    val AlertCircle: ImageVector by lazy {
+        strokeIcon(
+            "AlertCircle",
+            "M2,12 A10,10 0 1,0 22,12 A10,10 0 1,0 2,12",
+            "M12,8 V12",
+            "M12,16 H12.01",
+        )
+    }
+
+    val CheckCircle: ImageVector by lazy {
+        strokeIcon(
+            "CheckCircle",
+            "M2,12 A10,10 0 1,0 22,12 A10,10 0 1,0 2,12",
+            "M9,12 L11,14 L15,10",
+        )
+    }
+
+    val Refresh: ImageVector by lazy {
+        strokeIcon(
+            "Refresh",
+            "M21,12 A9,9 0 0,1 6.7,19.1",
+            "M3,12 A9,9 0 0,1 17.3,4.9",
+            "M17,2 V5.5 H13.5",
+            "M7,22 V18.5 H10.5",
+        )
+    }
+
+    val Globe: ImageVector by lazy {
+        strokeIcon(
+            "Globe",
+            "M2,12 A10,10 0 1,0 22,12 A10,10 0 1,0 2,12",
+            "M2,12 H22",
+            "M12,2 A15.3,15.3 0 0,1 16,12 A15.3,15.3 0 0,1 12,22 A15.3,15.3 0 0,1 8,12 A15.3,15.3 0 0,1 12,2 Z",
+        )
+    }
+
+    val Copy: ImageVector by lazy {
+        strokeIcon(
+            "Copy",
+            "M9,9 H20 A2,2 0 0,1 22,11 V20 A2,2 0 0,1 20,22 H11 A2,2 0 0,1 9,20 V11 A2,2 0 0,1 11,9 Z",
+            "M5,15 H4 A2,2 0 0,1 2,13 V4 A2,2 0 0,1 4,2 H13 A2,2 0 0,1 15,4 V5",
+        )
+    }
+
+    val ChevronDown: ImageVector by lazy {
+        strokeIcon("ChevronDown", "M6,9 L12,15 L18,9")
+    }
+
+    val ChevronUp: ImageVector by lazy {
+        strokeIcon("ChevronUp", "M18,15 L12,9 L6,15")
+    }
 }

@@ -1,0 +1,850 @@
+package fr.borismallach.conversations.ui.chat
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import fr.borismallach.conversations.data.model.*
+import fr.borismallach.conversations.data.network.ApiException
+import fr.borismallach.conversations.data.network.ConversationsApiClient
+import fr.borismallach.conversations.data.storage.SessionStorage
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.UUID
+
+enum class WsConnectionState {
+    CONNECTING,
+    CONNECTED,
+    DISCONNECTED,
+}
+
+data class ChatUiState(
+    val currentUser: UserProfile,
+    val spaces: List<SpaceDto> = emptyList(),
+    val currentSpaceId: Int = 1,
+    val channels: List<ChannelDto> = emptyList(),
+    val users: List<UserSummaryDto> = emptyList(),
+    val presenceMap: Map<Int, String> = emptyMap(),
+    val currentChannelId: Int? = null,
+    val messages: List<MessageDto> = emptyList(),
+    val hasMoreMessages: Boolean = false,
+    val isLoadingMessages: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val pinnedMessages: List<MessageDto> = emptyList(),
+    val pinsExpanded: Boolean = false,
+    val composerText: String = "",
+    val replyTo: MessageDto? = null,
+    val editingMessage: MessageDto? = null,
+    val typingUsers: List<String> = emptyList(),
+    val outbox: List<OutboxMessage> = emptyList(),
+    val wsState: WsConnectionState = WsConnectionState.DISCONNECTED,
+    val searchOpen: Boolean = false,
+    val searchQuery: String = "",
+    val searchResults: List<SearchResultDto> = emptyList(),
+    val isSearching: Boolean = false,
+    val createChannelOpen: Boolean = false,
+    val isCreatingChannel: Boolean = false,
+    val errorBanner: String? = null,
+    val pendingJitsiUrl: String? = null,
+) {
+    val currentSpace: SpaceDto? get() = spaces.find { it.id == currentSpaceId } ?: spaces.firstOrNull()
+    val currentChannel: ChannelDto? get() = channels.find { it.id == currentChannelId }
+    val publicAndPrivateChannels: List<ChannelDto> get() = channels.filter { it.type != "dm" }
+    val dmChannels: List<ChannelDto> get() = channels.filter { it.type == "dm" }
+}
+
+class ChatViewModel(
+    private val apiClient: ConversationsApiClient,
+    private val storage: SessionStorage,
+    currentUser: UserProfile,
+    private val autoConnectWs: Boolean = true,
+    private val onSessionExpired: () -> Unit = {},
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(
+        ChatUiState(
+            currentUser = currentUser,
+            currentSpaceId = storage.lastSpaceId.coerceAtLeast(1),
+            outbox = loadOutbox(),
+        ),
+    )
+    val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
+
+    private var webSocket: WebSocket? = null
+    private var reconnectJob: Job? = null
+    private var heartbeatJob: Job? = null
+    private var reconnectAttempt: Int = 0
+    private var latestSyncId: Int = 0
+    private var initialSyncDone: Boolean = false
+    private var lastTypingSentMs: Long = 0L
+    private var stopped: Boolean = false
+    private var started: Boolean = false
+
+    fun start(): Job = viewModelScope.launch {
+        if (started) return@launch
+        started = true
+        stopped = false
+        loadWorkspace(selectInitialChannel = true)
+        if (autoConnectWs) {
+            connectWebSocket()
+        }
+    }
+
+    fun disconnect() {
+        stopped = true
+        reconnectJob?.cancel()
+        heartbeatJob?.cancel()
+        webSocket?.close(1000, "logout")
+        webSocket = null
+        _uiState.update { it.copy(wsState = WsConnectionState.DISCONNECTED) }
+    }
+
+    override fun onCleared() {
+        disconnect()
+        super.onCleared()
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorBanner = null) }
+    }
+
+    fun consumePendingJitsiUrl() {
+        _uiState.update { it.copy(pendingJitsiUrl = null) }
+    }
+
+    fun loadWorkspace(selectInitialChannel: Boolean = false): Job = viewModelScope.launch {
+        try {
+            val spaces = apiClient.getSpaces()
+            val savedSpace = _uiState.value.currentSpaceId
+            val activeSpaceId = spaces.find { it.id == savedSpace }?.id ?: spaces.firstOrNull()?.id ?: 1
+            storage.lastSpaceId = activeSpaceId
+
+            val channels = apiClient.getChannels(activeSpaceId)
+            val users = runCatching { apiClient.getUsers(activeSpaceId) }.getOrDefault(emptyList())
+            val initPresence = buildMap<Int, String> {
+                users.forEach { u -> put(u.id, u.effectiveStatus ?: u.status) }
+            }
+
+            _uiState.update { cur ->
+                cur.copy(
+                    spaces = spaces,
+                    currentSpaceId = activeSpaceId,
+                    channels = channels,
+                    users = users,
+                    presenceMap = cur.presenceMap + initPresence,
+                    errorBanner = null,
+                )
+            }
+
+            if (selectInitialChannel || _uiState.value.currentChannelId == null || channels.none { it.id == _uiState.value.currentChannelId }) {
+                val targetChannel = channels.find { it.id == storage.lastChannelId }
+                    ?: channels.firstOrNull { it.type != "dm" }
+                    ?: channels.firstOrNull()
+                if (targetChannel != null) {
+                    selectChannel(targetChannel.id).join()
+                } else {
+                    _uiState.update { it.copy(currentChannelId = null, messages = emptyList(), pinnedMessages = emptyList()) }
+                }
+            }
+
+            if (!initialSyncDone) {
+                initialSyncDone = true
+                runCatching { apiClient.syncMessages(afterId = 0) }.onSuccess { sync ->
+                    latestSyncId = maxOf(latestSyncId, sync.latestId)
+                    mergePresenceStrings(sync.statuses)
+                }
+            }
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
+    fun selectSpace(spaceId: Int): Job = viewModelScope.launch {
+        if (_uiState.value.currentSpaceId == spaceId) return@launch
+        storage.lastSpaceId = spaceId
+        _uiState.update {
+            it.copy(
+                currentSpaceId = spaceId,
+                currentChannelId = null,
+                messages = emptyList(),
+                pinnedMessages = emptyList(),
+                replyTo = null,
+                editingMessage = null,
+                typingUsers = emptyList(),
+                errorBanner = null,
+            )
+        }
+        loadWorkspace(selectInitialChannel = true).join()
+    }
+
+    fun selectChannel(channelId: Int): Job = viewModelScope.launch {
+        storage.lastChannelId = channelId
+        _uiState.update {
+            it.copy(
+                currentChannelId = channelId,
+                isLoadingMessages = true,
+                replyTo = null,
+                editingMessage = null,
+                typingUsers = emptyList(),
+                pinsExpanded = false,
+                errorBanner = null,
+            )
+        }
+        try {
+            val page = apiClient.getMessagesPage(channelId, limit = 50, beforeId = null)
+            val pins = runCatching { apiClient.getPinnedMessages(channelId) }.getOrDefault(emptyList())
+            val maxId = page.items.maxOfOrNull { it.id } ?: 0
+            if (maxId > latestSyncId) latestSyncId = maxId
+
+            _uiState.update { cur ->
+                cur.copy(
+                    messages = page.items,
+                    hasMoreMessages = page.hasMore,
+                    isLoadingMessages = false,
+                    pinnedMessages = pins,
+                    channels = cur.channels.map { ch ->
+                        if (ch.id == channelId) ch.copy(unreadCount = 0) else ch
+                    },
+                )
+            }
+            runCatching { apiClient.markChannelRead(channelId, maxId.takeIf { it > 0 }) }
+            refreshSpacesSilently()
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isLoadingMessages = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun loadOlderMessages(): Job = viewModelScope.launch {
+        val state = _uiState.value
+        val chId = state.currentChannelId ?: return@launch
+        if (!state.hasMoreMessages || state.isLoadingMore) return@launch
+        val oldestId = state.messages.firstOrNull()?.id ?: return@launch
+
+        _uiState.update { it.copy(isLoadingMore = true) }
+        try {
+            val page = apiClient.getMessagesPage(chId, limit = 50, beforeId = oldestId)
+            _uiState.update { cur ->
+                val existingIds = cur.messages.map { it.id }.toHashSet()
+                val older = page.items.filterNot { it.id in existingIds }
+                cur.copy(
+                    messages = older + cur.messages,
+                    hasMoreMessages = page.hasMore,
+                    isLoadingMore = false,
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isLoadingMore = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun openOrCreateDm(targetUserId: Int): Job = viewModelScope.launch {
+        val spaceId = _uiState.value.currentSpaceId
+        try {
+            val dm = apiClient.getOrCreateDm(targetUserId, spaceId)
+            val channels = runCatching { apiClient.getChannels(spaceId) }.getOrNull()
+            if (channels != null) {
+                _uiState.update { it.copy(channels = channels) }
+            }
+            selectChannel(dm.id).join()
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
+    fun openCreateChannelDialog(open: Boolean) {
+        _uiState.update { it.copy(createChannelOpen = open, errorBanner = null) }
+    }
+
+    fun createChannel(name: String, isPrivate: Boolean, memberIds: List<Int>): Job = viewModelScope.launch {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return@launch
+        _uiState.update { it.copy(isCreatingChannel = true, errorBanner = null) }
+        try {
+            val created = apiClient.createChannel(
+                ChannelCreateRequest(
+                    name = trimmed,
+                    type = if (isPrivate) "private" else "public",
+                    memberIds = if (isPrivate) memberIds else emptyList(),
+                    spaceId = _uiState.value.currentSpaceId,
+                ),
+            )
+            val channels = apiClient.getChannels(_uiState.value.currentSpaceId)
+            _uiState.update {
+                it.copy(
+                    channels = channels,
+                    createChannelOpen = false,
+                    isCreatingChannel = false,
+                )
+            }
+            selectChannel(created.id).join()
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isCreatingChannel = false) }
+            handleApiError(e)
+        }
+    }
+
+    fun toggleCurrentChannelMute(): Job = viewModelScope.launch {
+        val ch = _uiState.value.currentChannel ?: return@launch
+        val nextMuted = !ch.muted
+        try {
+            val resp = apiClient.toggleMuteChannel(ch.id, nextMuted)
+            _uiState.update { cur ->
+                cur.copy(
+                    channels = cur.channels.map { c ->
+                        if (c.id == ch.id) c.copy(muted = resp.muted) else c
+                    },
+                )
+            }
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
+    fun startJitsi(): Job = viewModelScope.launch {
+        val chId = _uiState.value.currentChannelId ?: return@launch
+        try {
+            val resp = apiClient.startJitsi(chId)
+            _uiState.update { it.copy(pendingJitsiUrl = resp.url) }
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
+    fun togglePinsExpanded() {
+        _uiState.update { it.copy(pinsExpanded = !it.pinsExpanded) }
+    }
+
+    fun updateComposerText(value: String) {
+        _uiState.update { it.copy(composerText = value) }
+        val now = System.currentTimeMillis()
+        val chId = _uiState.value.currentChannelId
+        if (value.isNotBlank() && chId != null && _uiState.value.editingMessage == null && now - lastTypingSentMs > 2500L) {
+            lastTypingSentMs = now
+            sendWsJson(
+                buildJsonObject {
+                    put("type", "typing")
+                    put("channel_id", chId)
+                },
+            )
+        }
+    }
+
+    fun insertMention(username: String) {
+        val cur = _uiState.value.composerText
+        val replaced = cur.replace(Regex("(?<![a-zA-Z0-9._-])@[a-zA-Z0-9._-]*$"), "@$username ")
+        _uiState.update { it.copy(composerText = replaced) }
+    }
+
+    fun startReply(message: MessageDto) {
+        _uiState.update { it.copy(replyTo = message, editingMessage = null) }
+    }
+
+    fun startEdit(message: MessageDto) {
+        _uiState.update {
+            it.copy(
+                editingMessage = message,
+                replyTo = null,
+                composerText = message.content,
+            )
+        }
+    }
+
+    fun cancelComposerMode() {
+        val wasEditing = _uiState.value.editingMessage != null
+        _uiState.update {
+            it.copy(
+                replyTo = null,
+                editingMessage = null,
+                composerText = if (wasEditing) "" else it.composerText,
+            )
+        }
+    }
+
+    fun sendComposer(): Job = viewModelScope.launch {
+        val state = _uiState.value
+        val text = state.composerText.trim()
+        if (text.isEmpty()) return@launch
+
+        val editing = state.editingMessage
+        if (editing != null) {
+            try {
+                val res = apiClient.editMessage(editing.id, text)
+                _uiState.update { cur ->
+                    cur.copy(
+                        composerText = "",
+                        editingMessage = null,
+                        messages = cur.messages.map { m ->
+                            if (m.id == editing.id) m.copy(content = res.content, editedAt = res.editedAt ?: m.editedAt) else m
+                        },
+                    )
+                }
+            } catch (e: Exception) {
+                handleApiError(e)
+            }
+            return@launch
+        }
+
+        val chId = state.currentChannelId ?: return@launch
+        val replyId = state.replyTo?.id
+        val sent = sendMessageOverWs(chId, text, replyId)
+        if (!sent) {
+            enqueueOutbox(
+                OutboxMessage(
+                    id = UUID.randomUUID().toString(),
+                    channelId = chId,
+                    content = text,
+                    replyToId = replyId,
+                    createdMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+        _uiState.update { it.copy(composerText = "", replyTo = null) }
+    }
+
+    fun toggleReaction(messageId: Int, emoji: String): Job = viewModelScope.launch {
+        try {
+            val res = apiClient.toggleReaction(messageId, emoji)
+            _uiState.update { cur ->
+                cur.copy(
+                    messages = cur.messages.map { m ->
+                        if (m.id == messageId) m.copy(reactions = res.reactions) else m
+                    },
+                )
+            }
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
+    fun togglePin(messageId: Int): Job = viewModelScope.launch {
+        try {
+            val res = apiClient.togglePin(messageId)
+            val chId = _uiState.value.currentChannelId
+            _uiState.update { cur ->
+                cur.copy(
+                    messages = cur.messages.map { m ->
+                        if (m.id == messageId) m.copy(pinned = res.pinned) else m
+                    },
+                )
+            }
+            if (chId != null) {
+                val pins = runCatching { apiClient.getPinnedMessages(chId) }.getOrNull()
+                if (pins != null) {
+                    _uiState.update { it.copy(pinnedMessages = pins) }
+                }
+            }
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
+    fun deleteMessage(messageId: Int): Job = viewModelScope.launch {
+        try {
+            apiClient.deleteMessage(messageId)
+            applyMessageDeleted(messageId)
+        } catch (e: Exception) {
+            handleApiError(e)
+        }
+    }
+
+    fun setSearchOpen(open: Boolean) {
+        _uiState.update {
+            it.copy(
+                searchOpen = open,
+                searchQuery = if (open) it.searchQuery else "",
+                searchResults = if (open) it.searchResults else emptyList(),
+            )
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun executeSearch(query: String = _uiState.value.searchQuery): Job = viewModelScope.launch {
+        val cleaned = query.trim()
+        if (cleaned.isEmpty()) {
+            _uiState.update { it.copy(searchResults = emptyList(), isSearching = false) }
+            return@launch
+        }
+        _uiState.update { it.copy(isSearching = true, errorBanner = null) }
+        try {
+            val res = apiClient.searchMessages(query = cleaned, spaceId = _uiState.value.currentSpaceId)
+            _uiState.update { it.copy(searchResults = res.items, isSearching = false) }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSearching = false) }
+            handleApiError(e)
+        }
+    }
+
+    private fun connectWebSocket() {
+        if (stopped) return
+        webSocket?.cancel()
+        _uiState.update { it.copy(wsState = WsConnectionState.CONNECTING) }
+        try {
+            webSocket = apiClient.openWebSocket(
+                object : WebSocketListener() {
+                    override fun onOpen(ws: WebSocket, response: Response) {
+                        reconnectAttempt = 0
+                        _uiState.update { it.copy(wsState = WsConnectionState.CONNECTED) }
+                        startHeartbeat()
+                        viewModelScope.launch {
+                            syncMissedEvents()
+                            flushOutbox()
+                        }
+                    }
+
+                    override fun onMessage(ws: WebSocket, text: String) {
+                        viewModelScope.launch { handleWsEvent(text) }
+                    }
+
+                    override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                        ws.close(1000, null)
+                        if (code == 1008) {
+                            stopped = true
+                            viewModelScope.launch { onSessionExpired() }
+                        }
+                    }
+
+                    override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                        onSocketDropped(authRejected = code == 1008)
+                    }
+
+                    override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                        onSocketDropped(authRejected = response?.code == 401)
+                    }
+                },
+            )
+        } catch (_: Exception) {
+            onSocketDropped(authRejected = false)
+        }
+    }
+
+    private fun startHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = viewModelScope.launch {
+            while (!stopped && _uiState.value.wsState == WsConnectionState.CONNECTED) {
+                delay(25_000L)
+                sendWsJson(
+                    buildJsonObject {
+                        put("type", "ping")
+                        put("ts", System.currentTimeMillis())
+                    },
+                )
+            }
+        }
+    }
+
+    private fun onSocketDropped(authRejected: Boolean) {
+        heartbeatJob?.cancel()
+        webSocket = null
+        _uiState.update { it.copy(wsState = WsConnectionState.DISCONNECTED) }
+        if (authRejected) {
+            stopped = true
+            viewModelScope.launch { onSessionExpired() }
+            return
+        }
+        if (stopped) return
+        reconnectJob?.cancel()
+        reconnectJob = viewModelScope.launch {
+            val backoffMs = (1500L shl reconnectAttempt.coerceAtMost(4)).coerceAtMost(30_000L)
+            reconnectAttempt += 1
+            delay(backoffMs)
+            if (!stopped) connectWebSocket()
+        }
+    }
+
+    private suspend fun syncMissedEvents() {
+        if (latestSyncId <= 0) return
+        var cursor = latestSyncId
+        var guard = 0
+        while (guard < 5) {
+            guard += 1
+            val sync = runCatching { apiClient.syncMessages(afterId = cursor, limit = 100) }.getOrNull() ?: break
+            mergePresenceStrings(sync.statuses)
+            sync.messages.forEach { applyIncomingMessage(it, fromSync = true) }
+            if (sync.latestId > cursor) {
+                cursor = sync.latestId
+                latestSyncId = maxOf(latestSyncId, cursor)
+            }
+            if (!sync.hasMore) break
+        }
+        refreshSpacesSilently()
+    }
+
+    internal fun handleWsEvent(rawText: String) {
+        val root = runCatching { apiClient.json.parseToJsonElement(rawText).jsonObject }.getOrNull() ?: return
+        val type = root["type"]?.jsonPrimitive?.contentOrNull ?: return
+
+        when (type) {
+            "pong" -> Unit
+            "error" -> {
+                val detail = root["detail"]?.jsonPrimitive?.contentOrNull
+                if (!detail.isNullOrBlank()) {
+                    _uiState.update { it.copy(errorBanner = detail) }
+                }
+            }
+            "presence" -> {
+                val statusesObj = root["statuses"] as? JsonObject
+                if (statusesObj != null) {
+                    val mapped = buildMap<String, String> {
+                        statusesObj.forEach { (k, v) ->
+                            v.jsonPrimitive.contentOrNull?.let { put(k, it) }
+                        }
+                    }
+                    mergePresenceStrings(mapped)
+                } else {
+                    val uid = root["user_id"]?.jsonPrimitive?.intOrNull
+                    val st = root["status"]?.jsonPrimitive?.contentOrNull
+                    if (uid != null && st != null) {
+                        _uiState.update { cur -> cur.copy(presenceMap = cur.presenceMap + (uid to st)) }
+                    }
+                }
+            }
+            "message" -> {
+                val msgEl = root["message"] ?: return
+                val msg = runCatching { apiClient.json.decodeFromJsonElement<MessageDto>(msgEl) }.getOrNull() ?: return
+                applyIncomingMessage(msg, fromSync = false)
+            }
+            "message_edited" -> {
+                val msgId = root["message_id"]?.jsonPrimitive?.intOrNull ?: return
+                val content = root["content"]?.jsonPrimitive?.contentOrNull ?: return
+                val editedAt = root["edited_at"]?.jsonPrimitive?.contentOrNull
+                _uiState.update { cur ->
+                    cur.copy(
+                        messages = cur.messages.map { m ->
+                            if (m.id == msgId) m.copy(content = content, editedAt = editedAt ?: m.editedAt) else m
+                        },
+                    )
+                }
+            }
+            "message_deleted" -> {
+                val msgId = root["message_id"]?.jsonPrimitive?.intOrNull ?: return
+                applyMessageDeleted(msgId)
+            }
+            "pin_update" -> {
+                val msgId = root["message_id"]?.jsonPrimitive?.intOrNull ?: return
+                val pinned = root["pinned"]?.jsonPrimitive?.booleanOrNull ?: return
+                val chId = root["channel_id"]?.jsonPrimitive?.intOrNull
+                _uiState.update { cur ->
+                    cur.copy(
+                        messages = cur.messages.map { m -> if (m.id == msgId) m.copy(pinned = pinned) else m },
+                    )
+                }
+                if (chId != null && chId == _uiState.value.currentChannelId) {
+                    viewModelScope.launch {
+                        runCatching { apiClient.getPinnedMessages(chId) }.onSuccess { pins ->
+                            _uiState.update { it.copy(pinnedMessages = pins) }
+                        }
+                    }
+                }
+            }
+            "reaction_update" -> {
+                val msgId = root["message_id"]?.jsonPrimitive?.intOrNull ?: return
+                val reactEl = root["reactions"] ?: return
+                val parsed = runCatching {
+                    apiClient.json.decodeFromJsonElement(
+                        MapSerializer(String.serializer(), ListSerializer(ReactionUserDto.serializer())),
+                        reactEl,
+                    )
+                }.getOrNull() ?: return
+                _uiState.update { cur ->
+                    cur.copy(
+                        messages = cur.messages.map { m -> if (m.id == msgId) m.copy(reactions = parsed) else m },
+                    )
+                }
+            }
+            "typing" -> {
+                val chId = root["channel_id"]?.jsonPrimitive?.intOrNull ?: return
+                val uname = root["username"]?.jsonPrimitive?.contentOrNull ?: return
+                val meName = _uiState.value.currentUser.displayName.ifBlank { _uiState.value.currentUser.username }
+                if (chId != _uiState.value.currentChannelId || uname == meName || uname == _uiState.value.currentUser.username) return
+                _uiState.update { cur ->
+                    if (uname in cur.typingUsers) cur else cur.copy(typingUsers = cur.typingUsers + uname)
+                }
+                viewModelScope.launch {
+                    delay(3500L)
+                    _uiState.update { cur -> cur.copy(typingUsers = cur.typingUsers.filterNot { it == uname }) }
+                }
+            }
+            "channel_created", "channels_refresh" -> {
+                viewModelScope.launch {
+                    val spId = _uiState.value.currentSpaceId
+                    runCatching { apiClient.getChannels(spId) }.onSuccess { chs ->
+                        _uiState.update { it.copy(channels = chs) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyIncomingMessage(msg: MessageDto, fromSync: Boolean) {
+        if (msg.id > latestSyncId) latestSyncId = msg.id
+        val state = _uiState.value
+        val isActiveChannel = msg.channelId == state.currentChannelId
+        val isOwn = msg.userId == state.currentUser.id
+
+        if (isActiveChannel) {
+            _uiState.update { cur ->
+                val exists = cur.messages.any { it.id == msg.id }
+                val nextMessages = if (exists) cur.messages else cur.messages + msg
+                cur.copy(
+                    messages = nextMessages,
+                    typingUsers = cur.typingUsers.filterNot { it == msg.username },
+                )
+            }
+            if (!fromSync && !isOwn) {
+                viewModelScope.launch { runCatching { apiClient.markChannelRead(msg.channelId, msg.id) } }
+            }
+        } else if (!isOwn) {
+            _uiState.update { cur ->
+                cur.copy(
+                    channels = cur.channels.map { ch ->
+                        if (ch.id == msg.channelId) ch.copy(unreadCount = ch.unreadCount + 1) else ch
+                    },
+                )
+            }
+            if (!fromSync) {
+                viewModelScope.launch { refreshSpacesSilently() }
+            }
+        }
+    }
+
+    private fun applyMessageDeleted(messageId: Int) {
+        _uiState.update { cur ->
+            cur.copy(
+                messages = cur.messages
+                    .filterNot { it.id == messageId }
+                    .map { m ->
+                        if (m.replyTo?.id == messageId) {
+                            m.copy(replyTo = m.replyTo.copy(deleted = true, content = ""))
+                        } else {
+                            m
+                        }
+                    },
+                pinnedMessages = cur.pinnedMessages.filterNot { it.id == messageId },
+            )
+        }
+    }
+
+    private fun mergePresenceStrings(raw: Map<String, String>) {
+        if (raw.isEmpty()) return
+        val converted = buildMap<Int, String> {
+            raw.forEach { (k, v) -> k.toIntOrNull()?.let { put(it, v) } }
+        }
+        if (converted.isNotEmpty()) {
+            _uiState.update { cur -> cur.copy(presenceMap = cur.presenceMap + converted) }
+        }
+    }
+
+    private suspend fun refreshSpacesSilently() {
+        runCatching { apiClient.getSpaces() }.onSuccess { spaces ->
+            _uiState.update { it.copy(spaces = spaces) }
+        }
+    }
+
+    private fun sendMessageOverWs(channelId: Int, content: String, replyToId: Int?): Boolean {
+        if (_uiState.value.wsState != WsConnectionState.CONNECTED) return false
+        return sendWsJson(
+            buildJsonObject {
+                put("type", "message")
+                put("channel_id", channelId)
+                put("content", content)
+                if (replyToId != null) put("reply_to_id", replyToId)
+            },
+        )
+    }
+
+    private fun sendWsJson(obj: JsonObject): Boolean {
+        val ws = webSocket ?: return false
+        return runCatching { ws.send(obj.toString()) }.getOrDefault(false)
+    }
+
+    private fun loadOutbox(): List<OutboxMessage> =
+        runCatching { apiClient.json.decodeFromString<List<OutboxMessage>>(storage.outboxJson) }
+            .getOrDefault(emptyList())
+
+    private fun persistOutbox(items: List<OutboxMessage>) {
+        storage.outboxJson = apiClient.json.encodeToString(items)
+        _uiState.update { it.copy(outbox = items) }
+    }
+
+    private fun enqueueOutbox(item: OutboxMessage) {
+        val next = (_uiState.value.outbox + item).takeLast(50)
+        persistOutbox(next)
+    }
+
+    internal fun flushOutbox() {
+        val current = _uiState.value.outbox
+        if (current.isEmpty() || _uiState.value.wsState != WsConnectionState.CONNECTED) return
+        val remaining = mutableListOf<OutboxMessage>()
+        var failed = false
+        for (item in current) {
+            if (failed) {
+                remaining.add(item)
+                continue
+            }
+            val ok = sendMessageOverWs(item.channelId, item.content, item.replyToId)
+            if (!ok) {
+                failed = true
+                remaining.add(item)
+            }
+        }
+        persistOutbox(remaining)
+    }
+
+    private fun handleApiError(e: Exception) {
+        if (e is ApiException && e.statusCode == 401) {
+            onSessionExpired()
+            return
+        }
+        val msg = when (e) {
+            is ApiException -> e.message
+            else -> e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Erreur réseau."
+        }
+        _uiState.update { it.copy(errorBanner = msg) }
+    }
+
+    companion object {
+        val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "🔥", "👀", "✅")
+
+        fun factory(
+            apiClient: ConversationsApiClient,
+            storage: SessionStorage,
+            currentUser: UserProfile,
+            onSessionExpired: () -> Unit,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                ChatViewModel(
+                    apiClient = apiClient,
+                    storage = storage,
+                    currentUser = currentUser,
+                    autoConnectWs = true,
+                    onSessionExpired = onSessionExpired,
+                ) as T
+        }
+    }
+}
