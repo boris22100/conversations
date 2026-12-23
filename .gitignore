@@ -23,3 +23,12 @@ setup_*.sh
 .DS_Store
 app/static/icon-192.png
 app/static/icon-512.png
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/.idea/
+*.jks
+*.keystore
