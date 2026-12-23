@@ -6,7 +6,7 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
@@ -65,7 +65,14 @@ COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
         7,
         "Colonne avatar sur spaces (image personnalisée d'espace)",
         [
-            ("spaces", "avatar", "TEXT NOT NULL DEFAULT ''"),
+            ("spaces", "avatar", "avatar TEXT NOT NULL DEFAULT ''"),
+        ],
+    ),
+    (
+        8,
+        "Réparation colonne avatar sur spaces (correctif migration v7)",
+        [
+            ("spaces", "avatar", "avatar TEXT NOT NULL DEFAULT ''"),
         ],
     ),
 ]
@@ -173,6 +180,8 @@ async def get_db():
 
 
 async def _ensure_column(db, table: str, col_name: str, column_def: str) -> None:
+    if not column_def.lstrip().startswith(f"{col_name} "):
+        raise ValueError(f"column_def doit commencer par '{col_name} ': {column_def!r}")
     cur = await db.execute(f"PRAGMA table_info({table})")
     existing_cols = {row["name"] for row in await cur.fetchall()}
     if col_name not in existing_cols:
@@ -207,6 +216,11 @@ async def _apply_migrations(db) -> None:
             desc, columns = col_map[version]
             for table, col_name, col_def in columns:
                 await _ensure_column(db, table, col_name, col_def)
+        if version == 8:
+            cur = await db.execute("PRAGMA table_info(spaces)")
+            sp_cols = {row["name"] for row in await cur.fetchall()}
+            if "TEXT" in sp_cols:
+                await db.execute('ALTER TABLE spaces DROP COLUMN "TEXT"')
         if version in sql_map:
             desc, script = sql_map[version]
             await db.executescript(script)

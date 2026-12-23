@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.2.6] - 2026-12-23
+
+### Correctifs — Base de données
+- **Migration `spaces.avatar` (`v7` → `v8`)** : correction de la définition SQL de la colonne `avatar` sur `spaces` et ajout de la migration `v8` auto-réparatrice (ajoute `spaces.avatar` et supprime l'éventuelle colonne parasite `"TEXT"` créée lors du passage en `v1.2.5`).
+- **Garde-fou `_ensure_column()`** : validation explicite que chaque définition de colonne commence bien par le nom de colonne attendu, avec test de régression `v6 → v8` et `v7 → v8` dans `tests/test_migrations.py`.
+
 ## [1.2.5] - 2026-12-23
 
 ### Évolutions — Espaces & Interface

@@ -137,3 +137,57 @@ def test_legacy_v05_backup_migrates_cleanly_to_current_schema(monkeypatch, tmp_p
         hz = client.get("/healthz")
         assert hz.status_code == 200
         assert hz.json()["status"] == "ok"
+
+
+def test_migration_v6_and_broken_v7_repair_spaces_avatar(monkeypatch, tmp_path):
+    """Vérifie l'ajout de spaces.avatar depuis v6 et la réparation d'une v7 ayant créé la colonne TEXT."""
+    import asyncio
+    import sqlite3
+
+    for case_name, broken_v7 in (("from_v6", False), ("repair_v7", True)):
+        db_file = tmp_path / f"{case_name}.db"
+        conn = sqlite3.connect(db_file)
+        conn.executescript(
+            """
+            CREATE TABLE schema_migrations (
+                version INTEGER PRIMARY KEY,
+                description TEXT NOT NULL,
+                applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE spaces (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                slug TEXT UNIQUE NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                icon TEXT NOT NULL DEFAULT '',
+                created_by INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            INSERT INTO spaces (id, name, slug, description, icon) VALUES (1, 'Principal', 'principal', '', '');
+            INSERT INTO schema_migrations (version, description) VALUES
+                (1, 'v1'), (2, 'v2'), (3, 'v3'), (4, 'v4'), (5, 'v5'), (6, 'v6');
+            PRAGMA user_version = 6;
+            """
+        )
+        if broken_v7:
+            conn.executescript(
+                """
+                ALTER TABLE spaces ADD COLUMN TEXT NOT NULL DEFAULT '';
+                INSERT INTO schema_migrations (version, description) VALUES (7, 'broken v7');
+                PRAGMA user_version = 7;
+                """
+            )
+        conn.commit()
+        conn.close()
+
+        monkeypatch.setattr(db_mod, "DB_PATH", str(db_file))
+        monkeypatch.setattr(db_mod, "UPLOAD_DIR", str(tmp_path / f"up_{case_name}"))
+        monkeypatch.setattr(db_mod, "AVATAR_DIR", str(tmp_path / f"av_{case_name}"))
+        asyncio.run(db_mod.init_db())
+
+        chk = sqlite3.connect(db_file)
+        assert chk.execute("PRAGMA user_version;").fetchone()[0] == db_mod.SCHEMA_VERSION
+        cols = {r[1] for r in chk.execute("PRAGMA table_info(spaces);").fetchall()}
+        assert "avatar" in cols
+        assert "TEXT" not in cols
+        chk.close()
