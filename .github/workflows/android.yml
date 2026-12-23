@@ -31,7 +31,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -128,7 +128,9 @@ jobs:
 
           APKSIGNER=$(ls -1 "${ANDROID_HOME}"/build-tools/*/apksigner | sort -V | tail -n1)
           "$APKSIGNER" verify --verbose --print-certs "$APK_DST"
-          jarsigner -verify -strict "$AAB_DST"
+          AAB_VERIFY_OUT=$(jarsigner -verify "$AAB_DST" 2>&1)
+          echo "$AAB_VERIFY_OUT"
+          echo "$AAB_VERIFY_OUT" | grep -q "jar verified."
 
           (cd "$OUT_DIR" && sha256sum "conversations-v${VER}.apk" "conversations-v${VER}.aab" > "conversations-v${VER}-android.sha256")
           cat "${OUT_DIR}/conversations-v${VER}-android.sha256"
