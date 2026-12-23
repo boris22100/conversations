@@ -1,11 +1,18 @@
+import asyncio
+import os
 import re
+import secrets
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from .. import database as db_mod
 from ..auth import get_current_user
 from ..services.common import (
+    MAX_AVATAR_BYTES,
+    _process_avatar_bytes,
+    _remove_avatar_file,
     format_avatar_url,
     get_space_role,
     is_space_creation_allowed,
@@ -45,7 +52,7 @@ async def list_spaces(user: dict = Depends(get_current_user)):
     try:
         cur = await db.execute(
             """
-            SELECT s.id, s.name, s.slug, s.description, s.icon, s.created_at,
+            SELECT s.id, s.name, s.slug, s.description, s.icon, s.avatar, s.created_at,
                    sm.role AS my_role,
                    (SELECT COUNT(*) FROM space_members WHERE space_id = s.id) AS member_count,
                    (
@@ -66,7 +73,12 @@ async def list_spaces(user: dict = Depends(get_current_user)):
             """,
             (user["id"], user["id"], user["id"], user["id"]),
         )
-        return [dict(r) for r in await cur.fetchall()]
+        rows = []
+        for r in await cur.fetchall():
+            d = dict(r)
+            d["avatar_url"] = format_avatar_url(d.pop("avatar", ""))
+            rows.append(d)
+        return rows
     finally:
         await db.close()
 
@@ -114,6 +126,7 @@ async def create_space(payload: SpaceCreate, user: dict = Depends(get_current_us
             "slug": slug,
             "description": desc,
             "icon": icon,
+            "avatar_url": "",
             "my_role": "owner",
             "member_count": 1,
             "unread_count": 0,
@@ -126,7 +139,7 @@ async def create_space(payload: SpaceCreate, user: dict = Depends(get_current_us
 async def update_space(space_id: int, payload: SpaceUpdate, access: dict = Depends(require_space_admin)):
     db = await db_mod.get_db()
     try:
-        cur = await db.execute("SELECT id, name, slug, description, icon FROM spaces WHERE id = ?", (space_id,))
+        cur = await db.execute("SELECT id, name, slug, description, icon, avatar FROM spaces WHERE id = ?", (space_id,))
         row = await cur.fetchone()
         if not row:
             raise HTTPException(404, "Espace introuvable.")
@@ -141,7 +154,61 @@ async def update_space(space_id: int, payload: SpaceUpdate, access: dict = Depen
         )
         await log_audit_event(db, access["user"]["id"], access["user"]["username"], "space.updated", "space", space_id, name)
         await db.commit()
-        return {"id": space_id, "name": name, "slug": row["slug"], "description": desc, "icon": icon}
+        return {"id": space_id, "name": name, "slug": row["slug"], "description": desc, "icon": icon, "avatar_url": format_avatar_url(row["avatar"])}
+    finally:
+        await db.close()
+
+
+@router.post("/api/spaces/{space_id}/avatar")
+async def upload_space_avatar(
+    space_id: int,
+    file: UploadFile = File(...),
+    access: dict = Depends(require_space_admin),
+):
+    raw = await file.read(MAX_AVATAR_BYTES + 1)
+    if len(raw) > MAX_AVATAR_BYTES:
+        raise HTTPException(413, "Image trop volumineuse (max 5 Mo).")
+    if not raw:
+        raise HTTPException(400, "Fichier vide.")
+
+    try:
+        webp_bytes = await asyncio.to_thread(_process_avatar_bytes, raw)
+    except Exception:
+        raise HTTPException(400, "Format d'image invalide (PNG, JPG, WebP ou GIF attendu).")
+
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute("SELECT id, name, avatar FROM spaces WHERE id = ?", (space_id,))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Espace introuvable.")
+
+        stored_name = f"{secrets.token_hex(16)}.webp"
+        os.makedirs(db_mod.AVATAR_DIR, exist_ok=True)
+        await asyncio.to_thread(Path(os.path.join(db_mod.AVATAR_DIR, stored_name)).write_bytes, webp_bytes)
+
+        await db.execute("UPDATE spaces SET avatar = ? WHERE id = ?", (stored_name, space_id))
+        await log_audit_event(db, access["user"]["id"], access["user"]["username"], "space.avatar_updated", "space", space_id, row["name"])
+        await db.commit()
+        _remove_avatar_file(row["avatar"])
+        return {"ok": True, "avatar_url": format_avatar_url(stored_name)}
+    finally:
+        await db.close()
+
+
+@router.delete("/api/spaces/{space_id}/avatar")
+async def delete_space_avatar(space_id: int, access: dict = Depends(require_space_admin)):
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute("SELECT id, name, avatar FROM spaces WHERE id = ?", (space_id,))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(404, "Espace introuvable.")
+        await db.execute("UPDATE spaces SET avatar = '' WHERE id = ?", (space_id,))
+        await log_audit_event(db, access["user"]["id"], access["user"]["username"], "space.avatar_deleted", "space", space_id, row["name"])
+        await db.commit()
+        _remove_avatar_file(row["avatar"])
+        return {"ok": True, "avatar_url": ""}
     finally:
         await db.close()
 
@@ -152,13 +219,14 @@ async def delete_space(space_id: int, access: dict = Depends(require_space_admin
         raise HTTPException(400, "Impossible de supprimer l'espace principal.")
     db = await db_mod.get_db()
     try:
-        cur = await db.execute("SELECT name FROM spaces WHERE id = ?", (space_id,))
+        cur = await db.execute("SELECT name, avatar FROM spaces WHERE id = ?", (space_id,))
         row = await cur.fetchone()
         if not row:
             raise HTTPException(404, "Espace introuvable.")
         await db.execute("DELETE FROM spaces WHERE id = ?", (space_id,))
         await log_audit_event(db, access["user"]["id"], access["user"]["username"], "space.deleted", "space", space_id, row["name"])
         await db.commit()
+        _remove_avatar_file(row["avatar"])
         return {"ok": True}
     finally:
         await db.close()
@@ -329,8 +397,13 @@ async def join_space_by_invite(code: str, user: dict = Depends(get_current_user)
             await log_audit_event(db, user["id"], user["username"], "space.joined", "space", space_id, f"invite={inv['code']}")
             await db.commit()
 
-        s_cur = await db.execute("SELECT id, name, slug, description, icon FROM spaces WHERE id = ?", (space_id,))
+        s_cur = await db.execute("SELECT id, name, slug, description, icon, avatar FROM spaces WHERE id = ?", (space_id,))
         space = await s_cur.fetchone()
-        return {"ok": True, "space": dict(space) if space else {"id": space_id}}
+        if space:
+            sp_dict = dict(space)
+            sp_dict["avatar_url"] = format_avatar_url(sp_dict.pop("avatar", ""))
+        else:
+            sp_dict = {"id": space_id}
+        return {"ok": True, "space": sp_dict}
     finally:
         await db.close()

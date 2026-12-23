@@ -8,7 +8,7 @@
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <meta name="theme-color" content="#111114" />
-  <link rel="stylesheet" href="/static/styles.css?v=1.2.4" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.2.5" />
 </head>
 <body class="h-full overflow-hidden font-sans antialiased">
 
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v1.2.4</span>
+            <span class="text-xs font-mono text-muted">v1.2.5</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -79,7 +79,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5 truncate">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v1.2.4</span>
+            <span class="text-[11px] font-mono text-muted">v1.2.5</span>
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -88,12 +88,12 @@
         </div>
       </div>
 
-      <!-- Barre d'Espaces (v1.2.4) -->
+      <!-- Barre d'Espaces (v1.2.5) -->
       <div class="px-3 py-2 border-b border-theme bg-surface/40">
         <div class="flex items-center justify-between mb-1.5">
           <span id="current-space-name" class="text-[11px] font-semibold uppercase tracking-wider text-muted truncate">Espace</span>
           <div class="flex items-center gap-1 shrink-0">
-            <button type="button" id="btn-space-settings" aria-label="Paramètres de l'espace" title="Paramètres de l'espace" class="hidden w-5 h-5 flex items-center justify-center rounded-md item-hover text-muted hover:text-accent text-xs leading-none transition">⚙</button>
+            <button type="button" id="btn-space-settings" aria-label="Paramètres de l'espace" title="Paramètres de l'espace" class="hidden w-5 h-5 flex items-center justify-center rounded-md item-hover text-muted hover:text-accent text-xs leading-none transition"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
             <button type="button" id="btn-space-modal" aria-label="Créer ou rejoindre un espace" title="Créer ou rejoindre un espace" class="w-5 h-5 flex items-center justify-center rounded-md item-hover text-muted hover:text-accent text-sm leading-none transition">+</button>
           </div>
         </div>
@@ -125,7 +125,7 @@
         </button>
 
         <button id="btn-theme" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-elevated/70 hover:opacity-90 border border-theme text-xs transition">
-          <span class="flex items-center gap-2"><span aria-hidden="true">◆</span><span>Thème : <strong id="theme-label" class="text-accent">Sombre</strong></span></span>
+          <span class="flex items-center gap-2"><svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg><span>Thème : <strong id="theme-label" class="text-accent">Sombre</strong></span></span>
           <span class="text-muted text-[10px]">Changer</span>
         </button>
 
@@ -143,7 +143,7 @@
           <div class="flex gap-1 shrink-0">
             <button id="btn-profile" aria-label="Mon profil" class="w-7 h-7 flex items-center justify-center text-xs bg-elevated rounded-lg hover:opacity-80 transition" title="Mon profil"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg></button>
             <button id="btn-admin" aria-label="Administration" class="hidden w-7 h-7 flex items-center justify-center text-xs bg-elevated rounded-lg hover:opacity-80 transition" title="Administration"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7v5c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V7z"/></svg></button>
-            <button id="btn-logout" aria-label="Déconnexion" class="w-7 h-7 flex items-center justify-center text-xs bg-elevated hover:bg-rose-500/20 hover:text-rose-400 rounded-lg transition" title="Déconnexion">↪</button>
+            <button id="btn-logout" aria-label="Déconnexion" class="w-7 h-7 flex items-center justify-center text-xs bg-elevated hover:bg-rose-500/20 hover:text-rose-400 rounded-lg transition" title="Déconnexion"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></button>
           </div>
         </div>
       </div>
@@ -153,16 +153,16 @@
     <main id="drop-zone" class="flex-1 flex flex-col min-w-0 bg-surface border border-theme rounded-2xl overflow-hidden shadow-lg relative">
       <header class="h-14 px-3 sm:px-5 border-b border-theme flex items-center justify-between gap-2 sm:gap-3 shrink-0 bg-sidebar/40">
         <div class="flex items-center gap-2 min-w-0">
-          <button type="button" id="btn-mobile-menu" aria-label="Ouvrir le menu des canaux" aria-controls="mobile-sidebar" aria-expanded="false" class="md:hidden w-8 h-8 flex items-center justify-center rounded-xl bg-input border border-theme text-sm shrink-0 hover:opacity-85 transition">☰</button>
-          <span id="current-channel-prefix" aria-hidden="true" class="text-accent font-bold text-lg shrink-0">#</span>
+          <button type="button" id="btn-mobile-menu" aria-label="Ouvrir le menu des canaux" aria-controls="mobile-sidebar" aria-expanded="false" class="md:hidden w-8 h-8 flex items-center justify-center rounded-xl bg-input border border-theme text-sm shrink-0 hover:opacity-85 transition"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg></button>
+          <span id="current-channel-prefix" aria-hidden="true" class="inline-flex items-center text-accent font-bold text-lg shrink-0">#</span>
           <h1 id="current-channel-name" class="font-semibold truncate text-[15px]">Sélectionne un canal</h1>
         </div>
 
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button type="button" id="btn-mute-channel" aria-label="Mettre ce canal en sourdine" aria-pressed="false" class="w-8 h-8 flex items-center justify-center rounded-full bg-input border border-theme text-xs hover:opacity-85 transition" title="Notifications du canal">🔔</button>
+          <button type="button" id="btn-mute-channel" aria-label="Mettre ce canal en sourdine" aria-pressed="false" class="w-8 h-8 flex items-center justify-center rounded-full bg-input border border-theme text-xs hover:opacity-85 transition" title="Notifications du canal"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button>
           <button type="button" id="btn-media-gallery" aria-label="Ouvrir la galerie média du canal" class="w-8 h-8 flex items-center justify-center rounded-full bg-input border border-theme text-xs hover:opacity-85 transition" title="Médias & fichiers du canal"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-2-2-5 5"/></svg></button>
-          <button id="btn-jitsi" aria-label="Lancer une visio Jitsi" class="px-2.5 sm:px-3 py-1.5 btn-accent rounded-full text-xs font-medium transition shadow-sm" title="Lancer une visio Jitsi">
-            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3z"/></svg><span class="hidden sm:inline ml-1">Visio</span>
+          <button id="btn-jitsi" aria-label="Lancer une visio Jitsi" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 btn-accent rounded-full text-xs font-medium transition shadow-sm" title="Lancer une visio Jitsi">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3z"/></svg><span class="hidden sm:inline">Visio</span>
           </button>
 
           <div class="relative w-28 focus-within:w-40 sm:w-52 sm:focus-within:w-52 transition-all">
@@ -202,7 +202,7 @@
         </div>
 
         <div id="reply-banner" class="hidden mb-2 flex items-center justify-between gap-2 bg-input border-l-4 border-emerald-500 rounded-r-xl px-3 py-1.5 text-xs">
-          <div class="truncate"><span class="text-muted">↩️ Réponse à </span><strong id="reply-target-author" class="text-accent"></strong> : <span id="reply-target-text" class="text-muted"></span></div>
+          <div class="truncate"><span class="inline-flex items-center gap-1 align-middle text-muted"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 14-5-5 5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Réponse à</span></span> <strong id="reply-target-author" class="text-accent"></strong> : <span id="reply-target-text" class="text-muted"></span></div>
           <button type="button" id="btn-cancel-reply" aria-label="Annuler la réponse" class="text-muted hover:text-rose-400 px-1.5">✕</button>
         </div>
 
@@ -285,10 +285,10 @@
           <div>
             <label for="prof-status" class="block text-xs text-muted mb-1">Statut de présence</label>
             <select id="prof-status" class="w-full bg-input border border-theme rounded-xl px-3 py-2 text-sm">
-              <option value="online">🟢 En ligne</option>
-              <option value="away">🟠 Absent</option>
-              <option value="busy">🔴 Occupé</option>
-              <option value="offline">⚪ Hors ligne</option>
+              <option value="online">En ligne</option>
+              <option value="away">Absent</option>
+              <option value="busy">Occupé</option>
+              <option value="offline">Hors ligne</option>
             </select>
           </div>
           <div>
@@ -577,7 +577,7 @@
         <form id="create-space-form" class="space-y-2.5">
           <label for="new-space-name" class="block text-xs font-semibold text-muted">Créer un nouvel espace</label>
           <div class="flex gap-2">
-            <input id="new-space-icon" type="text" maxlength="8" placeholder="🏠" title="Icône / Emoji (optionnel)" class="w-16 text-center px-2 py-2 rounded-xl bg-elevated border border-theme text-base focus:outline-none" />
+            <input id="new-space-icon" type="text" maxlength="8" placeholder="✦" title="Icône / Emoji (optionnel)" class="w-16 text-center px-2 py-2 rounded-xl bg-elevated border border-theme text-base focus:outline-none" />
             <input id="new-space-name" type="text" required maxlength="40" placeholder="Nom de l'espace (ex: Famille, Asso…)" class="flex-1 px-3 py-2 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
           </div>
           <input id="new-space-desc" type="text" maxlength="200" placeholder="Description (optionnel)" class="w-full px-3 py-2 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
@@ -589,7 +589,7 @@
   </div>
 
 
-  <!-- Modale Paramètres de l'Espace (v1.2.4) -->
+  <!-- Modale Paramètres de l'Espace (v1.2.5) -->
   <div id="space-settings-modal" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="space-settings-title">
     <div class="w-full max-w-lg max-h-[88vh] flex flex-col bg-sidebar border border-theme rounded-2xl shadow-2xl p-5 space-y-4 overflow-y-auto">
       <div class="flex items-center justify-between">
@@ -599,8 +599,16 @@
 
       <form id="edit-space-form" class="space-y-2.5">
         <p class="text-xs font-semibold text-muted">Identité de l'espace</p>
+        <div class="flex items-center gap-3">
+          <div id="edit-space-avatar-preview" class="w-11 h-11 rounded-2xl bg-elevated border border-theme flex items-center justify-center text-sm font-bold overflow-hidden shrink-0"></div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="edit-space-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+            <button type="button" id="btn-space-avatar-upload" class="px-3 py-1.5 rounded-xl bg-elevated border border-theme text-xs hover:opacity-85 transition">Choisir une image</button>
+            <button type="button" id="btn-space-avatar-delete" class="hidden px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs transition">Retirer l'image</button>
+          </div>
+        </div>
         <div class="flex gap-2">
-          <input id="edit-space-icon" type="text" maxlength="8" placeholder="🏠" title="Icône / Emoji" class="w-16 text-center px-2 py-2 rounded-xl bg-elevated border border-theme text-lg focus:outline-none" />
+          <input id="edit-space-icon" type="text" maxlength="8" placeholder="✦" title="Icône / Emoji" class="w-16 text-center px-2 py-2 rounded-xl bg-elevated border border-theme text-lg focus:outline-none" />
           <input id="edit-space-name" type="text" required maxlength="40" placeholder="Nom de l'espace" class="flex-1 px-3 py-2 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
         </div>
         <input id="edit-space-desc" type="text" maxlength="200" placeholder="Description (optionnel)" class="w-full px-3 py-2 rounded-xl bg-elevated border border-theme text-xs focus:outline-none" />
@@ -632,6 +640,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=1.2.4"></script>
+  <script src="/static/app.js?v=1.2.5"></script>
 </body>
 </html>

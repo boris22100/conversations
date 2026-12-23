@@ -5,6 +5,25 @@ const EMOJIS = [
   "☕","🍺","🍕","💻","🐧","🐳","🔧","⚡"
 ];
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🔥", "👀", "✅"];
+const UI_ICONS = {
+  lock: '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  lockMd: '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  bellMd: '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+  bellOff: '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/></svg>',
+  bellOffMd: '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/></svg>',
+  mic: '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/><path d="M12 19v3"/></svg>',
+  micLg: '<svg class="w-6 h-6 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/><path d="M12 19v3"/></svg>',
+  file: '<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+  fileLg: '<svg class="w-6 h-6 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+  poll: '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16"/><rect x="6" y="10" width="3" height="7" rx="1"/><rect x="11" y="5" width="3" height="12" rx="1"/><rect x="16" y="13" width="3" height="4" rx="1"/></svg>',
+  pin: '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+  pinSm: '<svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+  reply: '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 14-5-5 5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
+  edit: '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  trash: '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
+  clock: '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  extLink: '<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>',
+};
 const THEMES = [
   { id: "dark", label: "Sombre" },
   { id: "light", label: "Clair" },
@@ -182,7 +201,7 @@ function formatMessageText(text) {
   // 3. Échappement HTML strict + liens + @mentions + **gras** + *italique*
   let html = escapeHtml(working).replace(/(https?:\/\/[^\s<]+)/g, (url) => {
     if (url.includes("/conv-")) {
-      return `<a href="${url}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 ml-1 px-3 py-0.5 btn-accent rounded-full text-xs font-medium">Rejoindre la visio ↗</a>`;
+      return `<a href="${url}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 ml-1 px-3 py-0.5 btn-accent rounded-full text-xs font-medium"><span>Rejoindre la visio</span>${UI_ICONS.extLink}</a>`;
     }
     return `<a href="${url}" target="_blank" rel="noopener" class="text-accent underline hover:opacity-80">${url}</a>`;
   });
@@ -381,7 +400,7 @@ function renderSidebar() {
         <button class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm border border-transparent transition ${
           active ? "item-active font-medium" : "text-muted item-hover"
         }">
-          <span class="truncate"><span class="opacity-60 mr-2">${c.type === "private" ? "🔒" : "#"}</span>${escapeHtml(c.name)}${c.muted ? ' <span aria-label="En sourdine" title="Canal en sourdine">🔕</span>' : ""}</span>
+          <span class="flex items-center gap-1.5 min-w-0"><span class="opacity-60 shrink-0 inline-flex items-center justify-center w-3.5">${c.type === "private" ? UI_ICONS.lock : "#"}</span><span class="truncate">${escapeHtml(c.name)}</span>${c.muted ? `<span class="opacity-60 shrink-0 inline-flex items-center" aria-label="En sourdine" title="Canal en sourdine">${UI_ICONS.bellOff}</span>` : ""}</span>
           ${unread ? `<span class="${c.muted ? "bg-elevated text-muted" : "btn-accent"} text-[11px] px-2 py-0.2 rounded-full font-semibold">${unread}</span>` : ""}
         </button>`;
       li.querySelector("button").onclick = () => selectChannel(c);
@@ -482,7 +501,7 @@ async function loadOlderMessages() {
 }
 
 window.replyToMessage = (msgId, username, preview) => {
-  state.replyTo = { id: msgId, username, content: preview || "📎 Pièce jointe" };
+  state.replyTo = { id: msgId, username, content: preview || "Pièce jointe" };
   $("reply-target-author").textContent = username;
   $("reply-target-text").textContent = state.replyTo.content.replace(/\s+/g, " ").slice(0, 90);
   $("reply-banner").classList.remove("hidden");
@@ -538,7 +557,7 @@ async function selectChannel(channel) {
   clearReplyTarget();
   state.currentChannel = channel;
   state.unread[channel.id] = 0;
-  $("current-channel-prefix").textContent = channel.type === "dm" ? "@" : channel.type === "private" ? "🔒" : "#";
+  $("current-channel-prefix").innerHTML = channel.type === "dm" ? "@" : channel.type === "private" ? UI_ICONS.lockMd : "#";
   $("current-channel-name").textContent = channel.name;
   $("typing-indicator").textContent = "";
 
@@ -561,12 +580,12 @@ function renderAttachments(attachments = []) {
     .map((a) => {
       const url = `/api/files/${a.id}`;
       if (a.is_voice || a.mime_type.startsWith("audio/")) {
-        return `<div class="inline-flex items-center gap-2 max-w-full bg-input border border-theme rounded-2xl p-2"><span class="text-xs text-muted pl-1 shrink-0">🎙️</span><audio controls src="${url}" class="h-8 min-w-0 max-w-[11rem] sm:max-w-xs"></audio><button type="button" data-action="toggle-audio-speed" aria-label="Vitesse de lecture vocale" title="Changer la vitesse de lecture (1x / 1.5x / 2x)" class="px-2 py-1 rounded-lg bg-elevated border border-theme text-[11px] font-mono font-semibold text-accent hover:opacity-85 shrink-0">1x</button></div>`;
+        return `<div class="inline-flex items-center gap-2 max-w-full bg-input border border-theme rounded-2xl p-2"><span class="text-muted pl-1 shrink-0 inline-flex items-center">${UI_ICONS.mic}</span><audio controls src="${url}" class="h-8 min-w-0 max-w-[11rem] sm:max-w-xs"></audio><button type="button" data-action="toggle-audio-speed" aria-label="Vitesse de lecture vocale" title="Changer la vitesse de lecture (1x / 1.5x / 2x)" class="px-2 py-1 rounded-lg bg-elevated border border-theme text-[11px] font-mono font-semibold text-accent hover:opacity-85 shrink-0">1x</button></div>`;
       }
       if (a.mime_type.startsWith("image/")) {
         return `<div><button type="button" data-action="open-lightbox" data-src="${url}" data-filename="${escapeHtml(a.filename)}" aria-label="Agrandir l'image ${escapeHtml(a.filename)}" class="group/img relative block text-left focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded-2xl"><img src="${url}" alt="${escapeHtml(a.filename)}" class="max-h-64 rounded-2xl border border-theme shadow-sm cursor-zoom-in transition group-hover/img:opacity-95" /></button></div>`;
       }
-      return `<div><a href="${url}" download="${escapeHtml(a.filename)}" class="inline-flex items-center gap-2 bg-input hover:opacity-85 border border-theme rounded-xl px-3.5 py-2 text-xs text-accent"><span>📄 ${escapeHtml(a.filename)}</span><span class="text-muted">(${formatBytes(a.size)})</span></a></div>`;
+      return `<div><a href="${url}" download="${escapeHtml(a.filename)}" class="inline-flex items-center gap-2 bg-input hover:opacity-85 border border-theme rounded-xl px-3.5 py-2 text-xs text-accent"><span class="inline-flex items-center gap-1.5">${UI_ICONS.file}<span>${escapeHtml(a.filename)}</span></span><span class="text-muted">(${formatBytes(a.size)})</span></a></div>`;
     })
     .join("")}</div>`;
 }
@@ -596,7 +615,7 @@ function renderPollHtml(poll) {
 
   return `<div class="mt-2 w-full max-w-md bg-input border border-theme rounded-2xl p-3.5 space-y-2.5">
     <div class="flex items-center justify-between gap-2 text-[11px] text-muted">
-      <span>📊 Sondage • ${modeLabel}${poll.closed ? " • Clôturé" : ""}</span>
+      <span class="inline-flex items-center gap-1.5">${UI_ICONS.poll}<span>Sondage • ${modeLabel}${poll.closed ? " • Clôturé" : ""}</span></span>
       ${canClose ? `<button type="button" data-action="close-poll" data-poll-id="${poll.id}" class="text-rose-400 hover:underline font-medium">Clôturer</button>` : ""}
     </div>
     <div class="text-sm font-semibold">${escapeHtml(poll.question)}</div>
@@ -656,12 +675,12 @@ function renderPinnedBar() {
   bar.classList.remove("hidden");
   bar.innerHTML = `
     <div class="flex items-center justify-between gap-2 mb-1">
-      <span class="font-semibold text-amber-400">📌 ${state.pinnedMessages.length} message${state.pinnedMessages.length > 1 ? "s" : ""} épinglé${state.pinnedMessages.length > 1 ? "s" : ""}</span>
+      <span class="inline-flex items-center gap-1.5 font-semibold text-amber-400">${UI_ICONS.pin}<span>${state.pinnedMessages.length} message${state.pinnedMessages.length > 1 ? "s" : ""} épinglé${state.pinnedMessages.length > 1 ? "s" : ""}</span></span>
     </div>
     <div class="max-h-24 overflow-y-auto space-y-1">
       ${state.pinnedMessages
         .map((m) => {
-          const preview = (m.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 110);
+          const preview = (m.content || "Pièce jointe").replace(/\s+/g, " ").slice(0, 110);
           return `<div class="flex items-center justify-between gap-2 bg-input/80 border border-theme rounded-xl px-2.5 py-1">
             <button type="button" data-action="scroll-msg" data-target-id="${m.id}" class="flex-1 text-left truncate hover:opacity-80">
               <strong class="text-accent">${escapeHtml(m.username)}</strong> : <span class="text-muted">${escapeHtml(preview)}</span>
@@ -707,10 +726,10 @@ function buildMessageElement(msg) {
   div.innerHTML = `
     <div class="flex opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity absolute right-3 -top-3 bg-surface border border-theme rounded-full px-1.5 py-0.5 gap-0.5 shadow-lg">
       ${QUICK_REACTIONS.map((e) => `<button type="button" data-action="toggle-reaction" data-msg-id="${msg.id}" data-emoji="${e}" aria-label="Réagir avec ${e}" title="Réagir avec ${e}" class="item-hover rounded-full px-1.5 py-0.5 text-xs">${e}</button>`).join("")}
-      <button type="button" data-action="reply-msg" data-msg-id="${msg.id}" aria-label="Répondre au message" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Répondre">↩️</button>
-      <button type="button" data-action="toggle-pin" data-msg-id="${msg.id}" aria-label="${msg.pinned ? "Désépingler le message" : "Épingler le message"}" class="msg-pin-btn item-hover rounded-full px-1.5 py-0.5 text-xs ${msg.pinned ? "text-amber-400" : ""}" title="${msg.pinned ? "Désépingler" : "Épingler"}">📌</button>
-      ${canEdit ? `<button type="button" data-action="edit-msg" data-msg-id="${msg.id}" aria-label="Modifier le message" class="item-hover rounded-full px-1.5 py-0.5 text-xs" title="Modifier">✏️</button>` : ""}
-      ${canDelete ? `<button type="button" data-action="delete-msg" data-msg-id="${msg.id}" aria-label="Supprimer le message" class="hover:bg-rose-500/20 rounded-full px-1.5 py-0.5 text-xs" title="Supprimer">🗑️</button>` : ""}
+      <button type="button" data-action="reply-msg" data-msg-id="${msg.id}" aria-label="Répondre au message" class="item-hover rounded-full p-1 inline-flex items-center justify-center text-muted hover:text-accent" title="Répondre">${UI_ICONS.reply}</button>
+      <button type="button" data-action="toggle-pin" data-msg-id="${msg.id}" aria-label="${msg.pinned ? "Désépingler le message" : "Épingler le message"}" class="msg-pin-btn item-hover rounded-full p-1 inline-flex items-center justify-center ${msg.pinned ? "text-amber-400" : "text-muted hover:text-accent"}" title="${msg.pinned ? "Désépingler" : "Épingler"}">${UI_ICONS.pin}</button>
+      ${canEdit ? `<button type="button" data-action="edit-msg" data-msg-id="${msg.id}" aria-label="Modifier le message" class="item-hover rounded-full p-1 inline-flex items-center justify-center text-muted hover:text-accent" title="Modifier">${UI_ICONS.edit}</button>` : ""}
+      ${canDelete ? `<button type="button" data-action="delete-msg" data-msg-id="${msg.id}" aria-label="Supprimer le message" class="hover:bg-rose-500/20 hover:text-rose-400 text-muted rounded-full p-1 inline-flex items-center justify-center" title="Supprimer">${UI_ICONS.trash}</button>` : ""}
     </div>
     ${msg.avatar_url
       ? `<img src="${escapeHtml(msg.avatar_url)}" alt="" class="w-9 h-9 rounded-xl object-cover shrink-0 mt-0.5 border border-theme" />`
@@ -721,12 +740,12 @@ function buildMessageElement(msg) {
         ${msg.is_webhook ? `<span class="text-[10px] px-1.5 py-0.2 bg-amber-500/20 text-amber-400 border border-amber-500/40 rounded-full font-semibold">BOT</span>` : ""}
         <span class="text-[11px] text-muted">${time}</span>
         <span class="msg-edited text-[10px] text-muted italic ${msg.edited_at ? "" : "hidden"}">(modifié)</span>
-        <span class="msg-pin-badge text-[10px] text-amber-400 font-medium ${msg.pinned ? "" : "hidden"}">📌 Épinglé</span>
+        <span class="msg-pin-badge text-[10px] text-amber-400 font-medium ${msg.pinned ? "" : "hidden"}"><span class="inline-flex items-center gap-1">${UI_ICONS.pinSm}<span>Épinglé</span></span></span>
       </div>
       ${msg.reply_to
         ? msg.reply_to.deleted
-          ? `<div class="border-l-2 border-theme bg-input/50 rounded-r-xl px-2.5 py-1 my-1 text-xs italic text-muted">↩️ Message supprimé</div>`
-          : `<button type="button" data-action="scroll-msg" data-target-id="${msg.reply_to.id}" data-reply-to-id="${msg.reply_to.id}" class="block w-full text-left border-l-2 border-emerald-500/70 bg-input/70 hover:opacity-85 rounded-r-xl px-2.5 py-1 my-1 text-xs truncate"><span class="font-semibold text-accent">↩️ ${escapeHtml(msg.reply_to.username)}</span> : <span class="text-muted">${escapeHtml((msg.reply_to.content || "📎 Pièce jointe").replace(/\s+/g, " ").slice(0, 100))}</span></button>`
+          ? `<div class="border-l-2 border-theme bg-input/50 rounded-r-xl px-2.5 py-1 my-1 text-xs italic text-muted"><span class="inline-flex items-center gap-1">${UI_ICONS.reply}<span>Message supprimé</span></span></div>`
+          : `<button type="button" data-action="scroll-msg" data-target-id="${msg.reply_to.id}" data-reply-to-id="${msg.reply_to.id}" class="block w-full text-left border-l-2 border-emerald-500/70 bg-input/70 hover:opacity-85 rounded-r-xl px-2.5 py-1 my-1 text-xs truncate"><span class="inline-flex items-center gap-1 align-middle font-semibold text-accent">${UI_ICONS.reply}<span>${escapeHtml(msg.reply_to.username)}</span></span> : <span class="text-muted">${escapeHtml((msg.reply_to.content || "Pièce jointe").replace(/\s+/g, " ").slice(0, 100))}</span></button>`
         : ""}
       ${msg.content && !msg.poll ? `<div class="msg-content text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5">${formatMessageText(msg.content)}</div>` : ""}
       <div class="poll-container">${msg.poll ? renderPollHtml(msg.poll) : ""}</div>
@@ -905,7 +924,7 @@ function connectWS() {
       document.querySelectorAll(`[data-reply-to-id="${data.message_id}"]`).forEach((qEl) => {
         const deletedDiv = document.createElement("div");
         deletedDiv.className = "border-l-2 border-theme bg-input/50 rounded-r-xl px-2.5 py-1 my-1 text-xs italic text-muted";
-        deletedDiv.textContent = "↩️ Message supprimé";
+        deletedDiv.innerHTML = `<span class="inline-flex items-center gap-1">${UI_ICONS.reply}<span>Message supprimé</span></span>`;
         qEl.replaceWith(deletedDiv);
       });
       if (state.currentChannel?.id === data.channel_id && state.pinnedMessages.some((m) => m.id === data.message_id)) {
@@ -962,7 +981,7 @@ function renderOutboxBanner() {
     return;
   }
   banner.classList.remove("hidden");
-  label.textContent = `⏳ ${items.length} message${items.length > 1 ? "s" : ""} en file d'attente hors-ligne (envoi automatique à la reconnexion)`;
+  label.innerHTML = `<span class="inline-flex items-center gap-1.5">${UI_ICONS.clock}<span>${items.length} message${items.length > 1 ? "s" : ""} en file d'attente hors-ligne (envoi automatique à la reconnexion)</span></span>`;
 }
 
 function flushOfflineOutbox() {
@@ -2135,7 +2154,7 @@ function syncChannelMuteButton() {
   const btn = document.getElementById("btn-mute-channel");
   if (!btn || !state.currentChannel) return;
   const muted = Boolean(state.currentChannel.muted);
-  btn.textContent = muted ? "🔕" : "🔔";
+  btn.innerHTML = muted ? UI_ICONS.bellOffMd : UI_ICONS.bellMd;
   btn.setAttribute("aria-pressed", muted ? "true" : "false");
   btn.title = muted ? "Canal en sourdine (cliquer pour réactiver)" : "Mettre ce canal en sourdine";
 }
@@ -2161,7 +2180,7 @@ async function renderChannelMediaGallery(kind = "all") {
         const preview = isImg
           ? `<img src="${url}" alt="${escapeHtml(item.filename)}" loading="lazy" class="w-full h-28 object-cover rounded-xl border border-theme" />`
           : `<div class="w-full h-28 rounded-xl bg-elevated border border-theme flex flex-col items-center justify-center p-2 text-center">
-              <span class="text-2xl mb-1">${item.is_voice ? "🎙️" : "📄"}</span>
+              <span class="text-muted mb-1.5 inline-flex items-center justify-center">${item.is_voice ? UI_ICONS.micLg : UI_ICONS.fileLg}</span>
               <span class="text-[11px] font-medium truncate w-full">${escapeHtml(item.filename)}</span>
             </div>`;
         return `<div class="bg-input border border-theme rounded-2xl p-2 flex flex-col gap-1.5">
@@ -2254,11 +2273,20 @@ function renderSpacesRail() {
     btn.setAttribute("role", "tab");
     btn.setAttribute("aria-selected", isActive ? "true" : "false");
     btn.title = sp.name;
+    const hasAvatar = Boolean(sp.avatar_url);
     const hasIcon = Boolean(sp.icon && sp.icon.trim());
-    btn.className = `relative shrink-0 h-11 min-w-11 px-2.5 rounded-2xl ${hasIcon ? "text-xl leading-none" : "text-sm font-bold"} border transition flex items-center justify-center ${
+    btn.className = `relative shrink-0 h-11 ${hasAvatar ? (isActive ? "w-11 p-0.5" : "w-11 p-0") : "min-w-11 px-2.5"} rounded-2xl ${hasIcon && !hasAvatar ? "text-xl leading-none" : "text-sm font-bold"} border transition flex items-center justify-center ${
       isActive ? "btn-accent border-transparent shadow-sm" : "bg-elevated/80 border-theme text-muted hover:opacity-90"
     }`;
-    btn.textContent = hasIcon ? sp.icon.trim() : sp.name.slice(0, 2).toUpperCase();
+    if (hasAvatar) {
+      const img = document.createElement("img");
+      img.src = sp.avatar_url;
+      img.alt = "";
+      img.className = isActive ? "w-full h-full object-cover rounded-[14px]" : "w-full h-full object-cover rounded-2xl";
+      btn.appendChild(img);
+    } else {
+      btn.textContent = hasIcon ? sp.icon.trim() : sp.name.slice(0, 2).toUpperCase();
+    }
     if (!isActive && sp.unread_count > 0) {
       const badge = document.createElement("span");
       badge.className = "absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] flex items-center justify-center";
@@ -2417,6 +2445,68 @@ function renderSpacesRail() {
     });
   }
 
+  function renderSpaceAvatarPreview(sp) {
+    const box = $("edit-space-avatar-preview");
+    const delAvBtn = $("btn-space-avatar-delete");
+    if (!box || !sp) return;
+    box.innerHTML = "";
+    if (sp.avatar_url) {
+      const img = document.createElement("img");
+      img.src = sp.avatar_url;
+      img.alt = "";
+      img.className = "w-full h-full object-cover";
+      box.appendChild(img);
+    } else {
+      const ico = (sp.icon || "").trim();
+      box.textContent = ico || (sp.name || "ES").slice(0, 2).toUpperCase();
+    }
+    if (delAvBtn) delAvBtn.classList.toggle("hidden", !sp.avatar_url);
+  }
+
+  const avInput = $("edit-space-avatar-input");
+  const avUploadBtn = $("btn-space-avatar-upload");
+  const avDeleteBtn = $("btn-space-avatar-delete");
+  if (avUploadBtn && avInput) {
+    avUploadBtn.onclick = () => avInput.click();
+    avInput.onchange = async () => {
+      const f = avInput.files[0];
+      if (!f) return;
+      clearMsg();
+      const spId = state.currentSpaceId;
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const res = await fetch(`/api/spaces/${spId}/avatar`, { method: "POST", body: fd });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          showMsg(err.detail || "Impossible d'enregistrer l'image.", true);
+          return;
+        }
+        await refreshData();
+        renderSpaceAvatarPreview(state.spaces.find((s) => s.id === spId));
+        showMsg("Image de l'espace mise à jour.");
+      } catch (err) {
+        showMsg(err.message || "Erreur réseau lors de l'envoi.", true);
+      } finally {
+        avInput.value = "";
+      }
+    };
+  }
+  if (avDeleteBtn) {
+    avDeleteBtn.onclick = async () => {
+      clearMsg();
+      const spId = state.currentSpaceId;
+      try {
+        await api(`/api/spaces/${spId}/avatar`, { method: "DELETE" });
+        await refreshData();
+        renderSpaceAvatarPreview(state.spaces.find((s) => s.id === spId));
+        showMsg("Image retirée.");
+      } catch (err) {
+        showMsg(err.message || "Impossible de retirer l'image.", true);
+      }
+    };
+  }
+
   btnOpen.onclick = async () => {
     const sp = state.spaces.find((s) => s.id === state.currentSpaceId);
     if (!sp) return;
@@ -2424,6 +2514,7 @@ function renderSpacesRail() {
     $("edit-space-icon").value = sp.icon || "";
     $("edit-space-name").value = sp.name || "";
     $("edit-space-desc").value = sp.description || "";
+    renderSpaceAvatarPreview(sp);
     const danger = $("space-danger-zone");
     if (danger) danger.classList.toggle("hidden", sp.id === 1);
     modal.classList.remove("hidden");
@@ -2448,6 +2539,7 @@ function renderSpacesRail() {
           }),
         });
         await refreshData();
+        renderSpaceAvatarPreview(state.spaces.find((s) => s.id === spId));
         showMsg("Espace mis à jour.");
       } catch (err) {
         showMsg(err.message || "Erreur lors de la mise à jour.", true);

@@ -6,7 +6,7 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
@@ -59,6 +59,13 @@ COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
             ("channels", "space_id", "space_id INTEGER NOT NULL DEFAULT 1"),
             ("invites", "space_id", "space_id INTEGER NOT NULL DEFAULT 1"),
             ("outgoing_webhooks", "space_id", "space_id INTEGER NOT NULL DEFAULT 1"),
+        ],
+    ),
+    (
+        7,
+        "Colonne avatar sur spaces (image personnalisée d'espace)",
+        [
+            ("spaces", "avatar", "TEXT NOT NULL DEFAULT ''"),
         ],
     ),
 ]
@@ -242,6 +249,7 @@ async def init_db():
                 slug TEXT UNIQUE NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
                 icon TEXT NOT NULL DEFAULT '',
+                avatar TEXT NOT NULL DEFAULT '',
                 created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );

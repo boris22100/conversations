@@ -2,6 +2,16 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.2.5] - 2026-12-23
+
+### Évolutions — Espaces & Interface
+- **Image personnalisée pour les Espaces** : migration SQLite `v7` (`spaces.avatar`), routes `POST` et `DELETE /api/spaces/{space_id}/avatar` (réservées aux administrateurs/owners de l'espace, conversion WebP 5 Mo max et nettoyage automatique à la suppression), rendu de l'image dans le rail latéral et prévisualisation + boutons d'upload/retrait dans `#space-settings-modal`.
+- **Harmonisation complète des icônes SVG monochromes** : remplacement des derniers emojis/symboles UI dans `index.html` et `app.js` (cadenas des canaux privés, cloche de sourdine, déconnexion, engrenage, menu mobile, bouton thème, barre d'actions des messages, épingles, citations, médias/vocaux, sondages, file hors-ligne et lien Visio).
+- **Correctif d'alignement** : passage du bouton `Visio` (`#btn-jitsi`) en `inline-flex items-center gap-1.5` pour garder l'icône caméra et le libellé sur la même ligne.
+
+### Tests
+- **Image d'Espace (`tests/test_spaces.py`)** : ajout de `test_space_avatar_upload_and_delete` (upload WebP, contrôle d'accès `403`, validation format `400`, suppression d'image et nettoyage disque lors de la suppression d'un Espace).
+
 ## [1.2.4] - 2026-12-22
 
 ### Évolutions — Interface & Thèmes

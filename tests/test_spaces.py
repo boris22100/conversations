@@ -152,3 +152,62 @@ def test_space_member_management_icon_and_delete(monkeypatch, tmp_path):
         assert admin_c.delete("/api/spaces/1").status_code in (400, 403)
         assert admin_c.delete(f"/api/spaces/{sp_id}").status_code == 200
         assert all(s["id"] != sp_id for s in admin_c.get("/api/spaces").json())
+
+
+def test_space_avatar_upload_and_delete(monkeypatch, tmp_path):
+    """Couvre POST/DELETE /api/spaces/{id}/avatar, autorisations et nettoyage disque."""
+    import io
+    from pathlib import Path
+    from PIL import Image
+
+    monkeypatch.setattr(db_mod, "DB_PATH", str(tmp_path / "spaces_avatar.db"))
+    monkeypatch.setattr(db_mod, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(db_mod, "AVATAR_DIR", str(tmp_path / "avatars"))
+    common_mod._RATE_BUCKETS.clear()
+
+    buf = io.BytesIO()
+    Image.new("RGBA", (64, 64), (79, 70, 229, 255)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    with TestClient(app) as admin_c, TestClient(app) as member_c:
+        assert admin_c.post("/api/auth/register", json={"username": "av_owner", "password": "password123"}).status_code == 200
+        sp_id = admin_c.post("/api/spaces", json={"name": "Studio", "description": "Images"}).json()["id"]
+
+        inv_code = admin_c.post("/api/invites", json={"space_id": sp_id, "max_uses": 2, "expires_hours": 24}).json()["code"]
+        assert member_c.post(
+            "/api/auth/register",
+            json={"username": "av_member", "password": "password123", "invite_code": inv_code},
+        ).status_code == 200
+
+        # Un simple membre ne peut pas modifier/supprimer l'image de l'espace
+        r_forbid = member_c.post(f"/api/spaces/{sp_id}/avatar", files={"file": ("logo.png", png_bytes, "image/png")})
+        assert r_forbid.status_code == 403
+        assert member_c.delete(f"/api/spaces/{sp_id}/avatar").status_code == 403
+
+        # Fichier invalide -> 400
+        r_bad = admin_c.post(f"/api/spaces/{sp_id}/avatar", files={"file": ("bad.png", b"not-an-image", "image/png")})
+        assert r_bad.status_code == 400
+
+        # Upload valide -> 200 + servi en image/webp
+        r_up = admin_c.post(f"/api/spaces/{sp_id}/avatar", files={"file": ("logo.png", png_bytes, "image/png")})
+        assert r_up.status_code == 200
+        av_url = r_up.json()["avatar_url"]
+        assert av_url.startswith("/api/avatars/") and av_url.endswith(".webp")
+        spaces = admin_c.get("/api/spaces").json()
+        assert any(s["id"] == sp_id and s["avatar_url"] == av_url for s in spaces)
+        r_img = member_c.get(av_url)
+        assert r_img.status_code == 200
+        assert r_img.headers["content-type"] == "image/webp"
+
+        # Suppression de l'image -> fichier retiré du disque
+        r_del_av = admin_c.delete(f"/api/spaces/{sp_id}/avatar")
+        assert r_del_av.status_code == 200
+        assert r_del_av.json()["avatar_url"] == ""
+        assert admin_c.get(av_url).status_code == 404
+
+        # Ré-upload puis suppression de l'espace -> nettoyage du fichier avatar
+        r_up2 = admin_c.post(f"/api/spaces/{sp_id}/avatar", files={"file": ("logo2.png", png_bytes, "image/png")})
+        av_name2 = r_up2.json()["avatar_url"].rsplit("/", 1)[-1]
+        assert (Path(db_mod.AVATAR_DIR) / av_name2).is_file()
+        assert admin_c.delete(f"/api/spaces/{sp_id}").status_code == 200
+        assert not (Path(db_mod.AVATAR_DIR) / av_name2).exists()
