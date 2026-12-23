@@ -6,7 +6,7 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
@@ -162,6 +162,21 @@ SQL_MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX IF NOT EXISTS idx_invites_space ON invites(space_id);
         """,
     ),
+    (
+        9,
+        "Table unifiedpush_subscriptions (notifications push Android UnifiedPush)",
+        """
+        CREATE TABLE IF NOT EXISTS unifiedpush_subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            endpoint TEXT UNIQUE NOT NULL,
+            device_label TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_up_subs_user ON unifiedpush_subscriptions(user_id);
+        """,
+    ),
 ]
 
 
@@ -267,6 +282,16 @@ async def init_db():
                 created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+
+            CREATE TABLE IF NOT EXISTS unifiedpush_subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                endpoint TEXT UNIQUE NOT NULL,
+                device_label TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_up_subs_user ON unifiedpush_subscriptions(user_id);
 
             CREATE TABLE IF NOT EXISTS space_members (
                 space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,

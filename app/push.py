@@ -1,8 +1,13 @@
-import re
 import asyncio
 import base64
+import ipaddress
 import json
 import os
+import re
+import socket
+from urllib.parse import urlparse
+
+import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import WebPushException, webpush
@@ -72,6 +77,97 @@ def _send_single_push(sub_info: dict, payload_str: str, priv_path: str) -> bool:
         return True
 
 
+def _allow_private_unifiedpush() -> bool:
+    return os.getenv("UNIFIEDPUSH_ALLOW_PRIVATE", "false").lower() == "true"
+
+
+def validate_unifiedpush_endpoint(endpoint: str) -> str:
+    """Valide une URL UnifiedPush HTTPS avec protection SSRF (IP publiques uniquement par défaut)."""
+    cleaned = (endpoint or "").strip()
+    if not cleaned or len(cleaned) > 1024:
+        raise ValueError("Endpoint UnifiedPush invalide.")
+    parsed = urlparse(cleaned)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Endpoint UnifiedPush HTTPS public requis (sans identifiants dans l'URL).")
+
+    host = parsed.hostname.lower().rstrip(".")
+    allow_priv = _allow_private_unifiedpush()
+    if not allow_priv and (
+        host in ("localhost",)
+        or host.endswith(".local")
+        or host.endswith(".internal")
+        or host.endswith(".arpa")
+    ):
+        raise ValueError("Hôte local non autorisé pour UnifiedPush.")
+
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise ValueError("Port invalide.") from exc
+
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("Impossible de résoudre l'hôte UnifiedPush.") from exc
+
+    if not infos:
+        raise ValueError("Aucune adresse IP résolue pour l'hôte UnifiedPush.")
+
+    if not allow_priv:
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if (
+                not ip.is_global
+                or ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_multicast
+                or ip.is_reserved
+                or ip.is_unspecified
+            ):
+                raise ValueError("Adresse IP privée ou réservée refusée pour UnifiedPush.")
+    return cleaned
+
+
+def _send_single_unifiedpush(endpoint: str, payload_bytes: bytes) -> bool:
+    try:
+        safe_url = validate_unifiedpush_endpoint(endpoint)
+    except ValueError:
+        return True
+    try:
+        with httpx.Client(timeout=10.0, follow_redirects=False) as client:
+            resp = client.post(
+                safe_url,
+                content=payload_bytes,
+                headers={
+                    "Content-Type": "application/json",
+                    "TTL": "3600",
+                    "Urgency": "high",
+                },
+            )
+        if resp.status_code in (404, 410):
+            return False  # Abonnement expiré à nettoyer
+        return True
+    except Exception:
+        return True
+
+
+def _should_notify_recipient(rec: dict, sender_id: int, mentioned_usernames: set[str]) -> tuple[bool, bool]:
+    is_mentioned = (rec.get("username") or "").lower() in mentioned_usernames
+    if int(rec.get("channel_muted") or 0) == 1 and not is_mentioned:
+        return False, is_mentioned
+    eff_status = manager.get_effective_status(rec["user_id"])
+    pref_status = rec.get("status") or "online"
+    if (eff_status == "busy" or pref_status == "busy") and not is_mentioned:
+        try:
+            vips = json.loads(rec.get("vip_user_ids") or "[]")
+        except Exception:
+            vips = []
+        if sender_id not in vips:
+            return False, is_mentioned
+    return True, is_mentioned
+
+
 async def dispatch_web_push(
     channel_id: int,
     channel_type: str,
@@ -84,6 +180,10 @@ async def dispatch_web_push(
     priv_path, _ = ensure_vapid_keys()
     db = await get_db()
     try:
+        sp_cur = await db.execute("SELECT space_id FROM channels WHERE id = ?", (channel_id,))
+        sp_row = await sp_cur.fetchone()
+        space_id = int(sp_row["space_id"]) if sp_row else 1
+
         if channel_type == "public":
             cur = await db.execute(
                 """
@@ -95,6 +195,18 @@ async def dispatch_web_push(
                 WHERE s.user_id != ?
                 """,
                 (channel_id, sender_id),
+            )
+            up_cur = await db.execute(
+                """
+                SELECT s.id, s.user_id, s.endpoint, u.username, u.status, u.vip_user_ids,
+                       COALESCE(cr.muted, 0) AS channel_muted
+                FROM unifiedpush_subscriptions s
+                JOIN users u ON u.id = s.user_id
+                JOIN space_members sm ON sm.space_id = ? AND sm.user_id = s.user_id
+                LEFT JOIN channel_reads cr ON cr.user_id = s.user_id AND cr.channel_id = ?
+                WHERE s.user_id != ?
+                """,
+                (space_id, channel_id, sender_id),
             )
         else:
             targets = [uid for uid in members if uid != sender_id]
@@ -112,11 +224,23 @@ async def dispatch_web_push(
                 """,
                 [channel_id, *targets],
             )
+            up_cur = await db.execute(
+                f"""
+                SELECT s.id, s.user_id, s.endpoint, u.username, u.status, u.vip_user_ids,
+                       COALESCE(cr.muted, 0) AS channel_muted
+                FROM unifiedpush_subscriptions s
+                JOIN users u ON u.id = s.user_id
+                LEFT JOIN channel_reads cr ON cr.user_id = s.user_id AND cr.channel_id = ?
+                WHERE s.user_id IN ({placeholders})
+                """,
+                [channel_id, *targets],
+            )
         subs = [dict(r) for r in await cur.fetchall()]
+        up_subs = [dict(r) for r in await up_cur.fetchall()]
     finally:
         await db.close()
 
-    if not subs:
+    if not subs and not up_subs:
         return
 
     channel_suffix = f" (#{channel_name})" if channel_name and channel_type != "dm" else ""
@@ -127,18 +251,9 @@ async def dispatch_web_push(
 
     expired_ids: list[int] = []
     for s in subs:
-        is_mentioned = (s.get("username") or "").lower() in mentioned_usernames
-        if int(s.get("channel_muted") or 0) == 1 and not is_mentioned:
+        should_send, is_mentioned = _should_notify_recipient(s, sender_id, mentioned_usernames)
+        if not should_send:
             continue
-        eff_status = manager.get_effective_status(s["user_id"])
-        pref_status = s["status"] or "online"
-        if (eff_status == "busy" or pref_status == "busy") and not is_mentioned:
-            try:
-                vips = json.loads(s["vip_user_ids"] or "[]")
-            except Exception:
-                vips = []
-            if sender_id not in vips:
-                continue
 
         payload_str = json.dumps(
             {"title": mention_title if is_mentioned else default_title, "body": body, "channel_id": channel_id},
@@ -157,11 +272,42 @@ async def dispatch_web_push(
         if not ok:
             expired_ids.append(s["id"])
 
-    if expired_ids:
+    expired_up_ids: list[int] = []
+    for s in up_subs:
+        should_send, is_mentioned = _should_notify_recipient(s, sender_id, mentioned_usernames)
+        if not should_send:
+            continue
+
+        payload_bytes = json.dumps(
+            {
+                "title": mention_title if is_mentioned else default_title,
+                "body": body,
+                "channel_id": channel_id,
+                "space_id": space_id,
+                "channel_name": channel_name,
+                "sender": sender_name,
+                "mention": is_mentioned,
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+        try:
+            ok = await asyncio.wait_for(
+                asyncio.to_thread(_send_single_unifiedpush, s["endpoint"], payload_bytes), timeout=15.0
+            )
+        except asyncio.TimeoutError:
+            ok = True
+        if not ok:
+            expired_up_ids.append(s["id"])
+
+    if expired_ids or expired_up_ids:
         db = await get_db()
         try:
-            placeholders = ",".join("?" * len(expired_ids))
-            await db.execute(f"DELETE FROM push_subscriptions WHERE id IN ({placeholders})", expired_ids)
+            if expired_ids:
+                placeholders = ",".join("?" * len(expired_ids))
+                await db.execute(f"DELETE FROM push_subscriptions WHERE id IN ({placeholders})", expired_ids)
+            if expired_up_ids:
+                placeholders = ",".join("?" * len(expired_up_ids))
+                await db.execute(f"DELETE FROM unifiedpush_subscriptions WHERE id IN ({placeholders})", expired_up_ids)
             await db.commit()
         finally:
             await db.close()

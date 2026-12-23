@@ -1,3 +1,4 @@
+import time
 import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -6,6 +7,7 @@ import re
 import secrets
 from urllib.parse import urlencode
 
+from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 import httpx
@@ -13,7 +15,13 @@ import jwt
 
 from .. import database as db_mod
 from ..auth import ALGORITHM, COOKIE_SECURE, SECRET_KEY, create_token, hash_password
-from ..services.common import check_rate_limit, log_audit_event, set_auth_cookie
+from ..services.common import (
+    check_rate_limit,
+    format_avatar_url,
+    log_audit_event,
+    parse_vip_ids,
+    set_auth_cookie,
+)
 
 router = APIRouter()
 
@@ -159,8 +167,36 @@ async def oidc_public_config():
     }
 
 
+MOBILE_OIDC_REDIRECT = "conversations://auth/callback"
+_MOBILE_OIDC_CODES: dict[str, tuple[int, float]] = {}
+
+
+class OidcMobileExchangePayload(BaseModel):
+    code: str
+
+
+def _issue_mobile_oidc_code(user_id: int) -> str:
+    now = time.monotonic()
+    expired = [k for k, (_, exp) in _MOBILE_OIDC_CODES.items() if exp <= now]
+    for k in expired:
+        _MOBILE_OIDC_CODES.pop(k, None)
+    if len(_MOBILE_OIDC_CODES) >= 500:
+        oldest = min(_MOBILE_OIDC_CODES, key=lambda k: _MOBILE_OIDC_CODES[k][1])
+        _MOBILE_OIDC_CODES.pop(oldest, None)
+    code = secrets.token_urlsafe(32)
+    _MOBILE_OIDC_CODES[code] = (int(user_id), now + 60.0)
+    return code
+
+
+def _oidc_error_redirect(err_code: str, is_mobile: bool) -> RedirectResponse:
+    target = f"{MOBILE_OIDC_REDIRECT}?{urlencode({'error': err_code})}" if is_mobile else f"/?oidc_error={err_code}"
+    resp = RedirectResponse(url=target, status_code=302)
+    resp.delete_cookie(OIDC_STATE_COOKIE)
+    return resp
+
+
 @router.get("/api/auth/oidc/login")
-async def oidc_login(request: Request):
+async def oidc_login(request: Request, client: str = ""):
     cfg = get_oidc_settings()
     if not cfg["enabled"]:
         raise HTTPException(404, "Authentification OIDC non configurée.")
@@ -195,6 +231,7 @@ async def oidc_login(request: Request):
             "nonce": nonce_val,
             "cv": code_verifier,
             "ru": redirect_uri,
+            "cm": client.strip().lower() == "mobile",
             "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
         },
         SECRET_KEY,
@@ -223,20 +260,27 @@ async def oidc_callback(
     if not cfg["enabled"]:
         raise HTTPException(404, "Authentification OIDC non configurée.")
 
-    if error or not code or not state:
-        return RedirectResponse(url="/?oidc_error=cancelled", status_code=302)
-
     raw_cookie = request.cookies.get(OIDC_STATE_COOKIE)
-    if not raw_cookie:
-        return RedirectResponse(url="/?oidc_error=state_missing", status_code=302)
+    st_payload: dict | None = None
+    is_mobile = False
+    if raw_cookie:
+        try:
+            st_payload = jwt.decode(raw_cookie, SECRET_KEY, algorithms=[ALGORITHM])
+            is_mobile = bool(st_payload.get("cm"))
+        except jwt.PyJWTError:
+            st_payload = None
 
-    try:
-        st_payload = jwt.decode(raw_cookie, SECRET_KEY, algorithms=[ALGORITHM])
-    except jwt.PyJWTError:
-        return RedirectResponse(url="/?oidc_error=state_expired", status_code=302)
+    if error or not code or not state:
+        return _oidc_error_redirect("cancelled", is_mobile)
+
+    if not raw_cookie:
+        return _oidc_error_redirect("state_missing", False)
+
+    if st_payload is None:
+        return _oidc_error_redirect("state_expired", False)
 
     if not secrets.compare_digest(str(st_payload.get("state", "")), state):
-        return RedirectResponse(url="/?oidc_error=state_mismatch", status_code=302)
+        return _oidc_error_redirect("state_mismatch", is_mobile)
 
     meta = await _fetch_oidc_metadata(cfg["issuer"])
     claims = await _exchange_and_verify_oidc(
@@ -291,7 +335,7 @@ async def oidc_callback(
         # 3. Provisionnement automatique d'un nouveau compte si autorisé (sans jamais écraser un compte existant)
         if not user_row:
             if not cfg["auto_provision"]:
-                return RedirectResponse(url="/?oidc_error=provision_disabled", status_code=302)
+                return _oidc_error_redirect("provision_disabled", is_mobile)
 
             cnt_cur = await db.execute("SELECT COUNT(*) AS c FROM users")
             is_first_user = int((await cnt_cur.fetchone())["c"]) == 0
@@ -371,8 +415,56 @@ async def oidc_callback(
         tv_row = await tv_cur.fetchone()
     finally:
         await db.close()
+    if is_mobile:
+        exchange_code = _issue_mobile_oidc_code(user_id)
+        resp = RedirectResponse(url=f"{MOBILE_OIDC_REDIRECT}?{urlencode({'code': exchange_code})}", status_code=302)
+        resp.delete_cookie(OIDC_STATE_COOKIE)
+        return resp
     token = create_token(user_id, username, user_role, int(tv_row["token_version"]) if tv_row else 0)
     resp = RedirectResponse(url="/", status_code=302)
     resp.delete_cookie(OIDC_STATE_COOKIE)
     set_auth_cookie(resp, token)
     return resp
+
+
+@router.post("/api/auth/oidc/exchange")
+async def oidc_mobile_exchange(payload: OidcMobileExchangePayload, request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    if not check_rate_limit(f"oidc:exchange:{client_ip}", 20, 60):
+        raise HTTPException(429, "Trop de tentatives SSO. Réessaie dans une minute.")
+
+    entry = _MOBILE_OIDC_CODES.pop((payload.code or "").strip(), None)
+    if not entry or entry[1] <= time.monotonic():
+        raise HTTPException(401, "Code d'échange SSO invalide ou expiré.")
+    user_id = entry[0]
+
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute(
+            "SELECT id, username, display_name, bio, avatar, role, status, auto_away_minutes, vip_user_ids, totp_enabled, token_version FROM users WHERE id = ?",
+            (user_id,),
+        )
+        row = await cur.fetchone()
+    finally:
+        await db.close()
+
+    if not row:
+        raise HTTPException(401, "Compte introuvable.")
+
+    token = create_token(int(row["id"]), row["username"], row["role"], int(row["token_version"]))
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "id": row["id"],
+            "username": row["username"],
+            "display_name": row["display_name"],
+            "bio": row["bio"],
+            "avatar_url": format_avatar_url(row["avatar"]),
+            "role": row["role"],
+            "status": row["status"],
+            "auto_away_minutes": row["auto_away_minutes"],
+            "vip_user_ids": parse_vip_ids(row["vip_user_ids"]),
+            "totp_enabled": bool(row["totp_enabled"]),
+        },
+    }

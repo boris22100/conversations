@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from .. import database as db_mod
 from ..auth import get_current_user
-from ..push import get_vapid_public_key
+from ..push import get_vapid_public_key, validate_unifiedpush_endpoint
 from ..services.common import (
     MAX_STORAGE_BYTES,
     MAX_STORAGE_MB,
@@ -98,6 +98,66 @@ async def push_unsubscribe(payload: PushUnsubscribePayload, user: dict = Depends
     db = await db_mod.get_db()
     try:
         await db.execute("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?", (payload.endpoint, user["id"]))
+        await db.commit()
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
+class UnifiedPushSubscribePayload(BaseModel):
+    endpoint: str
+    device_label: str = ""
+
+
+class UnifiedPushUnsubscribePayload(BaseModel):
+    endpoint: str
+
+
+@router.get("/api/push/unifiedpush")
+async def unifiedpush_list(user: dict = Depends(get_current_user)):
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute(
+            "SELECT id, endpoint, device_label, created_at FROM unifiedpush_subscriptions WHERE user_id = ? ORDER BY id DESC",
+            (user["id"],),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+
+@router.post("/api/push/unifiedpush")
+async def unifiedpush_subscribe(payload: UnifiedPushSubscribePayload, user: dict = Depends(get_current_user)):
+    try:
+        safe_endpoint = await asyncio.to_thread(validate_unifiedpush_endpoint, payload.endpoint)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    label = (payload.device_label or "").strip()[:60]
+    db = await db_mod.get_db()
+    try:
+        await db.execute(
+            """
+            INSERT INTO unifiedpush_subscriptions (user_id, endpoint, device_label)
+            VALUES (?, ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, device_label=excluded.device_label
+            """,
+            (user["id"], safe_endpoint, label),
+        )
+        await db.commit()
+        return {"ok": True, "endpoint": safe_endpoint}
+    finally:
+        await db.close()
+
+
+@router.post("/api/push/unifiedpush/unsubscribe")
+async def unifiedpush_unsubscribe(payload: UnifiedPushUnsubscribePayload, user: dict = Depends(get_current_user)):
+    db = await db_mod.get_db()
+    try:
+        await db.execute(
+            "DELETE FROM unifiedpush_subscriptions WHERE endpoint = ? AND user_id = ?",
+            ((payload.endpoint or "").strip(), user["id"]),
+        )
         await db.commit()
         return {"ok": True}
     finally:

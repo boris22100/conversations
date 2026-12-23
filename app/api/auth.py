@@ -21,6 +21,8 @@ from ..auth import (
     hash_password,
     verify_password_async,
     verify_password_or_dummy,
+    extract_request_token,
+    is_mobile_client,
 )
 from ..services.common import (
     MAX_AVATAR_BYTES,
@@ -163,7 +165,7 @@ async def register(payload: AuthPayload, request: Request, response: Response):
         await db.commit()
         token = create_token(user_id, username, role)
         set_auth_cookie(response, token)
-        return {
+        res = {
             "id": user_id,
             "username": username,
             "display_name": "",
@@ -173,6 +175,10 @@ async def register(payload: AuthPayload, request: Request, response: Response):
             "auto_away_minutes": 10,
             "vip_user_ids": [],
         }
+        if is_mobile_client(request):
+            res["access_token"] = token
+            res["token_type"] = "bearer"
+        return res
     finally:
         await db.close()
 
@@ -249,7 +255,7 @@ async def login(payload: AuthPayload, request: Request, response: Response):
         await db.commit()
         token = create_token(user["id"], user["username"], user["role"], int(user["token_version"]))
         set_auth_cookie(response, token)
-        return {
+        res = {
             "id": user["id"],
             "username": user["username"],
             "display_name": user["display_name"],
@@ -261,6 +267,10 @@ async def login(payload: AuthPayload, request: Request, response: Response):
             "vip_user_ids": parse_vip_ids(user["vip_user_ids"]),
             "totp_enabled": bool(user["totp_enabled"]),
         }
+        if is_mobile_client(request):
+            res["access_token"] = token
+            res["token_type"] = "bearer"
+        return res
     finally:
         await db.close()
 
@@ -269,7 +279,7 @@ async def login(payload: AuthPayload, request: Request, response: Response):
 async def logout(request: Request, response: Response):
     # K5 : révocation côté serveur du jeton présenté (s'il est encore valide),
     # en complément de la suppression du cookie.
-    token = request.cookies.get(COOKIE_NAME)
+    token = extract_request_token(request)
     if token:
         token_data = decode_token(token)
         if token_data:

@@ -3,7 +3,7 @@ import asyncio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import database as db_mod
-from ..auth import COOKIE_NAME, decode_token
+from ..auth import decode_token, extract_ws_token
 from ..push import dispatch_web_push, extract_mentions
 from ..services.common import (
     check_rate_limit,
@@ -20,7 +20,7 @@ router = APIRouter()
 
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
-    token = ws.cookies.get(COOKIE_NAME)
+    token = extract_ws_token(ws)
     user = decode_token(token) if token else None
     if not user:
         await ws.close(code=1008)
@@ -62,7 +62,7 @@ async def websocket_endpoint(ws: WebSocket):
                 now_mono = asyncio.get_event_loop().time()
                 if now_mono - last_authz_check > 300.0:
                     last_authz_check = now_mono
-                    recheck = decode_token(ws.cookies.get(COOKIE_NAME) or "")
+                    recheck = decode_token(token or "")
                     db = await db_mod.get_db()
                     try:
                         v_cur = await db.execute(

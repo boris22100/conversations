@@ -4,7 +4,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, Request, WebSocket, status
 
 from .database import get_db
 
@@ -151,8 +151,29 @@ def decode_token(token: str) -> dict | None:
         return None
 
 
+def _extract_bearer(auth_header: str | None) -> str | None:
+    if not auth_header:
+        return None
+    parts = auth_header.strip().split(None, 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1].strip():
+        return parts[1].strip()
+    return None
+
+
+def extract_request_token(request: Request) -> str | None:
+    return _extract_bearer(request.headers.get("authorization")) or request.cookies.get(COOKIE_NAME)
+
+
+def extract_ws_token(ws: WebSocket) -> str | None:
+    return _extract_bearer(ws.headers.get("authorization")) or ws.cookies.get(COOKIE_NAME)
+
+
+def is_mobile_client(request: Request) -> bool:
+    return (request.headers.get("x-client-type") or "").strip().lower() == "mobile"
+
+
 async def get_current_user(request: Request) -> dict:
-    token = request.cookies.get(COOKIE_NAME)
+    token = extract_request_token(request)
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Non authentifié")
     token_data = decode_token(token)
