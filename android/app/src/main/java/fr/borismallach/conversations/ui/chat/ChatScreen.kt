@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -174,8 +175,9 @@ fun ChatScreen(
         if (uri != null) {
             scope.launch {
                 readPickedUri(context, uri)
+                    .map { f -> stripExifAndCompressImage(f) }
                     .onSuccess { f -> viewModel.uploadAttachment(f.filename, f.mimeType, f.bytes, isVoice = false) }
-                    .onFailure { err -> viewModel.clearError(); /* affiché si besoin */ }
+                    .onFailure { err -> viewModel.showError(err.localizedMessage ?: "Impossible de lire la photo.") }
             }
         }
     }
@@ -186,6 +188,7 @@ fun ChatScreen(
             scope = scope,
             downloadBytes = viewModel::downloadAttachmentBytes,
             onError = viewModel::showError,
+            context = context,
         )
     }
     val voicePlaybackState by voicePlayer.state.collectAsStateWithLifecycle()
@@ -261,7 +264,9 @@ fun ChatScreen(
         if (uri != null) {
             scope.launch {
                 readPickedUri(context, uri)
+                    .map { f -> stripExifAndCompressImage(f) }
                     .onSuccess { f -> viewModel.uploadAttachment(f.filename, f.mimeType, f.bytes, isVoice = false) }
+                    .onFailure { err -> viewModel.showError(err.localizedMessage ?: "Impossible de lire le fichier.") }
             }
         }
     }
@@ -282,6 +287,14 @@ fun ChatScreen(
         viewModel.consumePendingJitsiUrl()
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
+    BackHandler(enabled = drawerState.isOpen || state.searchOpen) {
+        if (drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+        } else if (state.searchOpen) {
+            viewModel.setSearchOpen(false)
         }
     }
 
@@ -532,6 +545,12 @@ fun ChatScreen(
                                         onToggleVoicePlay = { att -> voicePlayer.togglePlay(att) },
                                         onSeekVoice = { attId, frac -> voicePlayer.seekToFraction(attId, frac) },
                                         onCycleVoiceSpeed = voicePlayer::cycleSpeed,
+                                        onOpenAttachment = { att ->
+                                            scope.launch {
+                                                downloadAndOpenAttachment(context, att, viewModel::downloadAttachmentBytes)
+                                                    .onFailure { err -> viewModel.showError(err.localizedMessage ?: "Ouverture du fichier impossible.") }
+                                            }
+                                        },
                                         onOpenUrl = { url ->
                                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                                         },
@@ -1379,6 +1398,7 @@ private fun MessageItemRow(
     onToggleVoicePlay: (AttachmentDto) -> Unit,
     onSeekVoice: (Int, Float) -> Unit,
     onCycleVoiceSpeed: () -> Unit,
+    onOpenAttachment: (AttachmentDto) -> Unit = {},
     onOpenUrl: (String) -> Unit,
 ) {
     val p = ConversationsTheme.palette
@@ -1535,7 +1555,7 @@ private fun MessageItemRow(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(p.bgInput)
                                 .border(1.dp, p.border, RoundedCornerShape(12.dp))
-                                .clickable { onOpenUrl(url) }
+                                .clickable { onOpenAttachment(att) }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),

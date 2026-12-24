@@ -46,6 +46,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private var pendingNotificationTarget by mutableStateOf<Pair<Int, Int>?>(null)
+    private var pendingSharedText by mutableStateOf<String?>(null)
+    private var pendingSharedUris by mutableStateOf<List<android.net.Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -176,6 +178,27 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
+                            val sharedTxt = pendingSharedText
+                            LaunchedEffect(sharedTxt, chatViewModel) {
+                                if (!sharedTxt.isNullOrBlank()) {
+                                    pendingSharedText = null
+                                    chatViewModel.updateComposerText(sharedTxt)
+                                }
+                            }
+
+                            val sharedUris = pendingSharedUris
+                            LaunchedEffect(sharedUris, chatViewModel) {
+                                if (sharedUris.isNotEmpty()) {
+                                    pendingSharedUris = emptyList()
+                                    sharedUris.forEach { uri ->
+                                        fr.borismallach.conversations.ui.chat.readPickedUri(applicationContext, uri)
+                                            .map { f -> fr.borismallach.conversations.ui.chat.stripExifAndCompressImage(f) }
+                                            .onSuccess { f -> chatViewModel.uploadAttachment(f.filename, f.mimeType, f.bytes, isVoice = false) }
+                                            .onFailure { err -> chatViewModel.showError(err.localizedMessage ?: "Partage impossible.") }
+                                    }
+                                }
+                            }
+
                             ChatScreen(
                                 viewModel = chatViewModel,
                                 darkTheme = uiState.darkTheme,
@@ -217,6 +240,33 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val txt = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                val streamUri = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (!txt.isNullOrBlank()) pendingSharedText = txt
+                if (streamUri != null) pendingSharedUris = listOf(streamUri)
+                if (!txt.isNullOrBlank() || streamUri != null) return
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                if (!uris.isNullOrEmpty()) {
+                    pendingSharedUris = uris.filterNotNull().take(10)
+                    return
+                }
+            }
+        }
 
         val notifChannelId = intent.getIntExtra(NotificationHelper.EXTRA_CHANNEL_ID, 0)
         if (notifChannelId > 0) {

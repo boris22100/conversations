@@ -1,6 +1,9 @@
 package fr.borismallach.conversations.ui.chat
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
@@ -94,7 +97,39 @@ class VoiceNotePlayer(
     private val scope: CoroutineScope,
     private val downloadBytes: suspend (Int) -> ByteArray,
     private val onError: (String) -> Unit,
+    context: Context? = null,
 ) {
+    private val audioManager = context?.applicationContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var focusRequest: AudioFocusRequest? = null
+
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    player?.takeIf { runCatching { it.isPlaying }.getOrDefault(false) }?.let { mp ->
+                        runCatching { mp.pause() }
+                        progressJob?.cancel()
+                        _state.update { it.copy(isPlaying = false) }
+                    }
+                }
+            }
+            .build()
+        focusRequest = req
+        runCatching { am.requestAudioFocus(req) }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        focusRequest?.let { req -> runCatching { am.abandonAudioFocusRequest(req) } }
+        focusRequest = null
+    }
     private val _state = MutableStateFlow(VoicePlaybackState())
     val state: StateFlow<VoicePlaybackState> = _state.asStateFlow()
 
@@ -113,6 +148,7 @@ class VoiceNotePlayer(
                 _state.update { it.copy(isPlaying = false) }
             } else {
                 runCatching {
+                    requestAudioFocus()
                     mp.start()
                     applySpeedSafely(mp, _state.value.speed)
                 }
@@ -152,6 +188,7 @@ class VoiceNotePlayer(
                 }
                 player = newPlayer
                 val dur = newPlayer.duration.coerceAtLeast(0)
+                requestAudioFocus()
                 newPlayer.start()
                 applySpeedSafely(newPlayer, _state.value.speed)
                 _state.update {
@@ -196,6 +233,7 @@ class VoiceNotePlayer(
     private fun stopAndRelease(resetSpeed: Boolean) {
         progressJob?.cancel()
         progressJob = null
+        abandonAudioFocus()
         player?.let { mp ->
             runCatching { if (mp.isPlaying) mp.stop() }
             runCatching { mp.release() }
