@@ -339,7 +339,13 @@ object NotificationHelper {
             .setGroup(GROUP_KEY_MESSAGES)
             .build()
 
-        runCatching { NotificationManagerCompat.from(context).notify(channelId, updated) }
+        // Permission déjà vérifiée en tête de fonction ; SecurityException gérée
+        // explicitement (retrait de POST_NOTIFICATIONS en cours d'exécution).
+        try {
+            NotificationManagerCompat.from(context).notify(channelId, updated)
+        } catch (_: SecurityException) {
+            // Notification impossible : on n'interrompt pas le traitement du message.
+        }
     }
 
     fun cancelChannelNotification(context: Context, channelId: Int) {
