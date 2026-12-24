@@ -1,5 +1,11 @@
 # <img src="app/static/icon.svg" alt="Conversations" width="32" align="absmiddle" /> Conversations
 
+[![CI](https://github.com/boris22100/conversations/actions/workflows/docker.yml/badge.svg)](https://github.com/boris22100/conversations/actions/workflows/docker.yml)
+[![Android](https://github.com/boris22100/conversations/actions/workflows/android.yml/badge.svg)](https://github.com/boris22100/conversations/actions/workflows/android.yml)
+[![Docker Image](https://img.shields.io/badge/ghcr.io-boris22100%2Fconversations-2496ED)](https://ghcr.io/boris22100/conversations)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB)](pyproject.toml)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 **Conversations** est une application de messagerie d'équipe auto-hébergée, légère et souveraine, conçue pour tenir dans **un seul conteneur Docker** sans dépendance externe (ni Redis, ni PostgreSQL, ni service tiers).
 
 ## Présentation

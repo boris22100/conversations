@@ -70,8 +70,15 @@ jobs:
       - name: Lint with ruff
         run: ruff check app tests --select E9,F63,F7,F82
 
-      - name: Run pytest
-        run: pytest -v
+      - name: Run pytest with coverage (seuil 82%)
+        run: pytest -v --cov=app --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=82
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-html
+          path: htmlcov/
+          retention-days: 14
 
       - name: Security audit (pip-audit)
         run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940  # TODO: retirer dès sortie du patch Pillow

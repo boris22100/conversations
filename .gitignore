@@ -32,3 +32,4 @@ android/app/build/
 android/.idea/
 *.jks
 *.keystore
+.coverage
