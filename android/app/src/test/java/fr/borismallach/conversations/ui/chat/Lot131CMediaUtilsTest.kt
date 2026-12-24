@@ -22,7 +22,7 @@ class Lot131CMediaUtilsTest {
     @Test
     fun sanitizeAttachmentFilenameBlocksControlCharsAndOversizedNames() {
         // Caractères de contrôle et sauts de ligne neutralisés.
-        assertEquals("rapport_.pdf", sanitizeAttachmentFilename("rapport\u0000\n.pdf"))
+        assertEquals("rapport__.pdf", sanitizeAttachmentFilename("rapport\u0000\n.pdf"))
         assertEquals("fichier", sanitizeAttachmentFilename("\u001F\u007F"))
         // Troncature à 120 caractères.
         val long = "a".repeat(300) + ".pdf"

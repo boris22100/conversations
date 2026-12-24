@@ -123,6 +123,8 @@ private val SAFE_VIEW_MIME_EXACT = setOf(
 fun isSafeToView(mime: String): Boolean {
     val clean = mime.trim().lowercase().substringBefore(';').trim()
     if (clean.isBlank() || clean == "*/*") return false
+    // Le SVG est actif (scripts intégrés) : explicitement exclu malgré le préfixe image/.
+    if (clean == "image/svg+xml") return false
     return clean in SAFE_VIEW_MIME_EXACT || SAFE_VIEW_MIME_PREFIXES.any { clean.startsWith(it) }
 }
 
