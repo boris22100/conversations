@@ -81,8 +81,14 @@ def _allow_private_unifiedpush() -> bool:
     return os.getenv("UNIFIEDPUSH_ALLOW_PRIVATE", "false").lower() == "true"
 
 
-def validate_unifiedpush_endpoint(endpoint: str) -> str:
-    """Valide une URL UnifiedPush HTTPS avec protection SSRF (IP publiques uniquement par défaut)."""
+def _resolve_unifiedpush_target(endpoint: str) -> tuple[str, str, str]:
+    """Valide une URL UnifiedPush et renvoie (url_épinglée_sur_IP, hôte, IP).
+
+    Anti-SSRF avec anti-TOCTOU : la validation résout le DNS et vérifie les IP,
+    puis l'envoi réel se connecte à cette IP déjà validée (SNI + en-tête Host
+    conservés sur le nom d'hôte), ce qui empêche un rebinding DNS de rediriger
+    la requête vers une adresse interne entre la validation et la connexion.
+    """
     cleaned = (endpoint or "").strip()
     if not cleaned or len(cleaned) > 1024:
         raise ValueError("Endpoint UnifiedPush invalide.")
@@ -113,37 +119,59 @@ def validate_unifiedpush_endpoint(endpoint: str) -> str:
     if not infos:
         raise ValueError("Aucune adresse IP résolue pour l'hôte UnifiedPush.")
 
-    if not allow_priv:
-        for info in infos:
-            ip = ipaddress.ip_address(info[4][0])
-            if (
-                not ip.is_global
-                or ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_multicast
-                or ip.is_reserved
-                or ip.is_unspecified
-            ):
-                raise ValueError("Adresse IP privée ou réservée refusée pour UnifiedPush.")
-    return cleaned
+    target_ip: str | None = None
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not allow_priv and (
+            not ip.is_global
+            or ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            raise ValueError("Adresse IP privée ou réservée refusée pour UnifiedPush.")
+        if target_ip is None:
+            target_ip = str(ip)
+    if target_ip is None:
+        raise ValueError("Aucune adresse IP valide résolue pour l'hôte UnifiedPush.")
+
+    ip_host = f"[{target_ip}]" if ":" in target_ip else target_ip
+    pinned_url = f"https://{ip_host}:{port}{parsed.path or '/'}"
+    if parsed.query:
+        pinned_url += f"?{parsed.query}"
+    return pinned_url, host, target_ip
+
+
+def validate_unifiedpush_endpoint(endpoint: str) -> str:
+    """Valide une URL UnifiedPush HTTPS avec protection SSRF (IP publiques uniquement par défaut).
+
+    Renvoie l'URL d'origine nettoyée (l'enregistrement garde le nom d'hôte) ;
+    l'épinglage IP n'est appliqué qu'au moment de l'envoi.
+    """
+    _resolve_unifiedpush_target(endpoint)
+    return (endpoint or "").strip()
 
 
 def _send_single_unifiedpush(endpoint: str, payload_bytes: bytes) -> bool:
     try:
-        safe_url = validate_unifiedpush_endpoint(endpoint)
+        # Anti-TOCTOU : connexion sur l'IP validée, SNI/Host sur le nom d'hôte.
+        pinned_url, host, _ip = _resolve_unifiedpush_target(endpoint)
     except ValueError:
         return True
     try:
         with httpx.Client(timeout=10.0, follow_redirects=False) as client:
             resp = client.post(
-                safe_url,
+                pinned_url,
                 content=payload_bytes,
                 headers={
+                    "Host": host,
                     "Content-Type": "application/json",
                     "TTL": "3600",
                     "Urgency": "high",
                 },
+                extensions={"sni_hostname": host},
             )
         if resp.status_code in (404, 410):
             return False  # Abonnement expiré à nettoyer
