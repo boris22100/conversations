@@ -1,7 +1,10 @@
 package fr.borismallach.conversations.data.storage
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.StrongBoxUnavailableException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.GeneralSecurityException
@@ -12,7 +15,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class SecureTokenStore(context: Context) : SessionStorage {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override var serverUrl: String
         get() = prefs.getString(KEY_SERVER_URL, "") ?: ""
@@ -217,16 +221,30 @@ class SecureTokenStore(context: Context) : SessionStorage {
         val existing = ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
         if (existing != null) return existing.secretKey
 
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-        val spec = KeyGenParameterSpec.Builder(
+        val specBuilder = KeyGenParameterSpec.Builder(
             KEY_ALIAS,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .build()
-        gen.init(spec)
+
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        // A4 : StrongBox (enclave matérielle dédiée) quand l'appareil le propose.
+        val canStrongBox = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        if (canStrongBox) {
+            specBuilder.setIsStrongBoxBacked(true)
+            return try {
+                gen.init(specBuilder.build())
+                gen.generateKey()
+            } catch (_: StrongBoxUnavailableException) {
+                // Enclave indisponible (saturation, appareil sans TEE réel) : repli standard.
+                gen.init(specBuilder.setIsStrongBoxBacked(false).build())
+                gen.generateKey()
+            }
+        }
+        gen.init(specBuilder.build())
         return gen.generateKey()
     }
 
