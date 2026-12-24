@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +58,7 @@ fun NotificationSettingsDialog(
     onRequestPermission: () -> Unit,
     onEnableDistributor: (String) -> Unit,
     onDisablePush: () -> Unit,
+    onToggleDiscreet: (Boolean) -> Unit,
     onTestLocalNotification: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -246,7 +248,11 @@ fun NotificationSettingsDialog(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(p.online))
-                            Text("Endpoint enregistré", style = MaterialTheme.typography.labelSmall, color = p.textMuted)
+                            Text(
+                                text = if (pushStatus.isEncrypted) "Chiffrement E2E RFC 8291 actif" else "Endpoint enregistré (non chiffré)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (pushStatus.isEncrypted) p.online else p.textMuted,
+                            )
                         }
                         Text(
                             text = pushStatus.endpoint,
@@ -257,6 +263,32 @@ fun NotificationSettingsDialog(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+
+                // 3. Option Notifications discrètes
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.bgInput)
+                        .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Notifications discrètes", style = MaterialTheme.typography.titleSmall, color = p.textMain)
+                        Text(
+                            "Masque l'expéditeur et l'aperçu du message (côté serveur et sur l'écran verrouillé).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = p.textMuted,
+                        )
+                    }
+                    Switch(
+                        checked = pushStatus.isDiscreet,
+                        enabled = !pushStatus.isSyncing,
+                        onCheckedChange = onToggleDiscreet,
+                    )
                 }
 
                 HorizontalDivider(color = p.border)

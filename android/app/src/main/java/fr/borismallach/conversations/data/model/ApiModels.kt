@@ -399,6 +399,9 @@ data class OutboxMessage(
 data class UnifiedPushSubscribeRequest(
     val endpoint: String,
     @SerialName("device_label") val deviceLabel: String = "",
+    val p256dh: String = "",
+    val auth: String = "",
+    val discreet: Boolean = false,
 )
 
 @Serializable
@@ -535,6 +538,8 @@ data class UnifiedPushPayload(
     val sender: String = "",
     @Serializable(with = FlexibleBooleanSerializer::class)
     val mention: Boolean = false,
+    @Serializable(with = FlexibleBooleanSerializer::class)
+    val discreet: Boolean = false,
 )
 @Serializable
 data class MessageCreateRequest(

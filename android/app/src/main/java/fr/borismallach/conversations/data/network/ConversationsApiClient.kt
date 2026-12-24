@@ -276,8 +276,23 @@ class ConversationsApiClient(
         return postEmpty("/api/invites/$encoded/join")
     }
 
-    suspend fun registerUnifiedPush(endpoint: String, deviceLabel: String): OkResponse =
-        post("/api/push/unifiedpush", UnifiedPushSubscribeRequest(endpoint, deviceLabel))
+    suspend fun registerUnifiedPush(
+        endpoint: String,
+        deviceLabel: String,
+        p256dh: String = "",
+        auth: String = "",
+        discreet: Boolean = false,
+    ): OkResponse =
+        post(
+            "/api/push/unifiedpush",
+            UnifiedPushSubscribeRequest(
+                endpoint = endpoint,
+                deviceLabel = deviceLabel,
+                p256dh = p256dh,
+                auth = auth,
+                discreet = discreet,
+            ),
+        )
 
     suspend fun unregisterUnifiedPush(endpoint: String): OkResponse =
         post("/api/push/unifiedpush/unsubscribe", UnifiedPushUnsubscribeRequest(endpoint))

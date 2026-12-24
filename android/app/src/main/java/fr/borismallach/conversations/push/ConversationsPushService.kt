@@ -1,5 +1,6 @@
 package fr.borismallach.conversations.push
 
+import fr.borismallach.conversations.data.storage.SecureTokenStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,8 +17,15 @@ class ConversationsPushService : PushService() {
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         val url = endpoint.url.trim()
         if (url.isEmpty()) return
+        val p256dh = endpoint.pubKeySet?.pubKey?.trim().orEmpty()
+        val auth = endpoint.pubKeySet?.auth?.trim().orEmpty()
         serviceScope.launch {
-            UnifiedPushManager.syncEndpointWithBackend(applicationContext, url)
+            UnifiedPushManager.syncEndpointWithBackend(
+                context = applicationContext,
+                endpoint = url,
+                p256dh = p256dh,
+                auth = auth,
+            )
         }
     }
 
@@ -27,7 +35,14 @@ class ConversationsPushService : PushService() {
         if (activeCh != null && payload.channelId > 0 && activeCh == payload.channelId) {
             return
         }
-        NotificationHelper.showPushNotification(applicationContext, payload)
+        val localDiscreet = runCatching {
+            SecureTokenStore(applicationContext).discreetNotifications
+        }.getOrDefault(false)
+        NotificationHelper.showPushNotification(
+            context = applicationContext,
+            rawPayload = payload,
+            localDiscreet = localDiscreet,
+        )
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {

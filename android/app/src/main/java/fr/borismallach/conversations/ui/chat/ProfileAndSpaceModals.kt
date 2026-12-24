@@ -35,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,6 +80,8 @@ fun ProfileSettingsDialog(
     onStartTotpSetup: () -> Unit,
     onVerifyTotp: (String) -> Unit,
     onDisableTotp: (String) -> Unit,
+    screenSecurityEnabled: Boolean = false,
+    onToggleScreenSecurity: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val p = ConversationsTheme.palette
@@ -434,6 +437,32 @@ fun ProfileSettingsDialog(
                     ) {
                         Text("Désactiver le 2FA", color = p.danger)
                     }
+                }
+
+                // Confidentialité de l'appareil (FLAG_SECURE)
+                HorizontalDivider(color = p.border)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.bgInput)
+                        .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Protection écran (FLAG_SECURE)", style = MaterialTheme.typography.titleSmall, color = p.textMain)
+                        Text(
+                            "Masque l'aperçu dans le sélecteur d'applis et bloque les captures d'écran.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = p.textMuted,
+                        )
+                    }
+                    Switch(
+                        checked = screenSecurityEnabled,
+                        onCheckedChange = onToggleScreenSecurity,
+                    )
                 }
             }
         },

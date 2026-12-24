@@ -19,6 +19,7 @@
 
 # UnifiedPush connector & service
 -keep class fr.borismallach.conversations.push.ConversationsPushService { *; }
+-keep class fr.borismallach.conversations.push.NotificationActionReceiver { *; }
 -keep class org.unifiedpush.** { *; }
 -dontwarn org.unifiedpush.**
 

@@ -2,6 +2,29 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.3.1] - 2026-12-24
+
+### Arrière-plan, Réseau & Résilience hors-ligne (Lot A)
+- **Gestion du cycle de vie via `ProcessLifecycleOwner`** : passage en statut `away` à la mise en arrière-plan, fermeture propre du WebSocket après 15 s de grâce (laisse UnifiedPush prendre le relais sous Doze), puis reconnexion immédiate, `away: false` et `/api/sync` au retour au premier plan.
+- **Bascule réseau instantanée** : écoute `ConnectivityManager.NetworkCallback` (`NET_CAPABILITY_VALIDATED`) pour relancer le flux temps réel et vider l'outbox dès le retour Wi-Fi / 5G.
+- **File hors-ligne fiable via WorkManager + endpoint REST idempotent** : ajout de `POST /api/channels/{id}/messages` avec clé `client_msg_id` (`message_idempotency`) et worker `OutboxFlushWorker` garantissant l'envoi en arrière-plan sans doublon.
+- **Démarrage hors-ligne résilient** : mise en cache chiffrée du profil utilisateur évitant tout retour forcé sur l'écran de connexion en l'absence de réseau (seul un `401` révoque la session).
+
+### Notifications UnifiedPush chiffrées & Natives (Lot B)
+- **Chiffrement WebPush RFC 8291 (`aes128gcm`)** : colonnes `p256dh`, `auth` et `discreet` dans `unifiedpush_subscriptions` (SQLite), transmission de `endpoint.pubKeySet` côté Android et chiffrement bout-en-bout côté FastAPI.
+- **Mode Notifications discrètes** : masquage côté serveur et sur l'écran verrouillé de l'expéditeur, du canal et de l'aperçu du message.
+- **Notifications `MessagingStyle` empilées & interactives** : regroupement par canal + résumé et actions directes **Répondre** (`RemoteInput` avec repli Outbox/WorkManager) et **Marquer lu**.
+
+### Médias, Partage & Ergonomie Android (Lot C)
+- **Ouverture authentifiée via `FileProvider`** : téléchargement Bearer en cache local avant ouverture (corrige les erreurs `401` sur PDF/fichiers et visionneuse) + enregistrement galerie `MediaStore`.
+- **Suppression des métadonnées EXIF & compression photo** : ré-encodage respectant l'orientation EXIF (sans GPS ni infos appareil) et redimensionnement max `2048 px` avant upload.
+- **Partage système & Ergonomie** : réception `ACTION_SEND` / `ACTION_SEND_MULTIPLE`, `AudioFocusRequest` pour les notes vocales, `BackHandler` sur le tiroir/recherche et remontée explicite des erreurs de sélection.
+
+### Durcissement Sécurité & Vie privée (Lot D)
+- **Chiffrement AES-256-GCM de l'outbox** dans `SecureTokenStore` (migration automatique depuis l'ancien stockage v1.3.0).
+- **Purge complète des caches au logout / changement de serveur / `401`** : `outbox`, `voice_cache/`, `shared_attachments/`, caches mémoire/disque Coil et pile de notifications.
+- **Garde anti-CSRF sur le callback OIDC** (TTL 5 min), **validation stricte `https://`** avant tout `Intent(ACTION_VIEW)`, **option `FLAG_SECURE`** (anti-capture / aperçu multitâche) et trust-anchors système explicites dans `network_security_config.xml`.
+
 ## [1.3.0] - 2026-12-23
 
 ### Nouveautés — Application native Android (`android/`)

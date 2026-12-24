@@ -52,12 +52,15 @@ data class AuthUiState(
     val errorMessage: String? = null,
     val infoMessage: String? = null,
     val offlineBootstrap: Boolean = false,
+    val screenSecurityEnabled: Boolean = false,
 )
 
 class AuthViewModel(
     private val storage: SessionStorage,
     private val allowCleartextForTests: Boolean = false,
 ) : ViewModel() {
+    internal var clockMs: () -> Long = { System.currentTimeMillis() }
+    private var oidcFlowExpiresAtMs: Long = 0L
 
     @Volatile
     private var currentBaseUrl: String = storage.serverUrl
@@ -76,6 +79,7 @@ class AuthViewModel(
     private val _uiState = MutableStateFlow(
         AuthUiState(
             darkTheme = storage.darkTheme,
+            screenSecurityEnabled = storage.screenSecurityEnabled,
             serverInput = storage.serverUrl,
             activeServerUrl = storage.serverUrl,
             savedServers = storage.getSavedServers(),
@@ -328,6 +332,8 @@ class AuthViewModel(
             storage.cachedUserJson = ""
             storage.outboxJson = "[]"
             storage.unifiedPushEndpoint = ""
+            storage.unifiedPushP256dh = ""
+            storage.unifiedPushAuth = ""
             currentToken = null
         }
 
@@ -467,9 +473,24 @@ class AuthViewModel(
         }
     }
 
-    fun oidcLoginUrl(): String = apiClient.oidcLoginUrl()
+    fun oidcLoginUrl(): String {
+        oidcFlowExpiresAtMs = clockMs() + OIDC_CALLBACK_TTL_MS
+        return apiClient.oidcLoginUrl()
+    }
 
     fun onOidcCallback(code: String?, error: String?): Job = viewModelScope.launch {
+        val now = clockMs()
+        val initiated = oidcFlowExpiresAtMs > 0L && now <= oidcFlowExpiresAtMs
+        oidcFlowExpiresAtMs = 0L
+        if (!initiated) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "Callback SSO ignoré : aucune connexion SSO en cours ou délai expiré.",
+                )
+            }
+            return@launch
+        }
         val targetServer = currentBaseUrl.ifBlank { storage.serverUrl }
         if (targetServer.isBlank()) {
             _uiState.update {
@@ -563,12 +584,19 @@ class AuthViewModel(
         return runCatching { apiClient.json.decodeFromString<UserProfile>(raw) }.getOrNull()
     }
 
+    fun setScreenSecurity(enabled: Boolean) {
+        storage.screenSecurityEnabled = enabled
+        _uiState.update { it.copy(screenSecurityEnabled = enabled) }
+    }
+
     fun logout(): Job = viewModelScope.launch {
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         val upEndpoint = storage.unifiedPushEndpoint
         if (upEndpoint.isNotBlank()) {
             runCatching { apiClient.unregisterUnifiedPush(upEndpoint) }
             storage.unifiedPushEndpoint = ""
+            storage.unifiedPushP256dh = ""
+            storage.unifiedPushAuth = ""
         }
         runCatching { apiClient.logout() }
         storage.clearAccessToken()
@@ -662,6 +690,7 @@ class AuthViewModel(
     )
 
     companion object {
+        private const val OIDC_CALLBACK_TTL_MS = 5L * 60L * 1000L
         fun oidcErrorMessage(code: String): String = when (code.trim().lowercase()) {
             "cancelled" -> "Connexion SSO annulée."
             "state_missing" -> "Session SSO introuvable. Réessaie."

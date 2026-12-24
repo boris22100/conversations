@@ -3,6 +3,7 @@ package fr.borismallach.conversations
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -25,6 +26,7 @@ import fr.borismallach.conversations.data.network.NetworkMonitor
 import fr.borismallach.conversations.data.storage.SecureTokenStore
 import fr.borismallach.conversations.push.NotificationHelper
 import fr.borismallach.conversations.push.UnifiedPushManager
+import fr.borismallach.conversations.security.purgeLocalMediaCaches
 import fr.borismallach.conversations.sync.OutboxWorkScheduler
 import fr.borismallach.conversations.ui.auth.AppRoute
 import fr.borismallach.conversations.ui.auth.AuthCredentialsScreen
@@ -65,6 +67,14 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 authViewModel.bootstrap()
+            }
+
+            LaunchedEffect(uiState.screenSecurityEnabled) {
+                if (uiState.screenSecurityEnabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
             }
 
             LaunchedEffect(uiState.darkTheme) {
@@ -130,7 +140,11 @@ class MainActivity : ComponentActivity() {
                                     apiClient = authViewModel.apiClient,
                                     storage = tokenStore,
                                     currentUser = currentUser,
-                                    onSessionExpired = { authViewModel.logout() },
+                                    onSessionExpired = {
+                                        NotificationHelper.clearAllStackedHistory()
+                                        purgeLocalMediaCaches(applicationContext.cacheDir, imageLoader)
+                                        authViewModel.logout()
+                                    },
                                     onTokenRotated = { newTok -> authViewModel.updateSessionToken(newTok) },
                                     onUserUpdated = { updated -> authViewModel.updateCurrentUser(updated) },
                                     onScheduleOutboxWork = { OutboxWorkScheduler.enqueue(applicationContext) },
@@ -214,12 +228,28 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 },
+                                onToggleDiscreetNotifications = { enabled ->
+                                    scope.launch {
+                                        UnifiedPushManager.setDiscreetMode(
+                                            context = applicationContext,
+                                            storage = tokenStore,
+                                            apiClient = authViewModel.apiClient,
+                                            discreet = enabled,
+                                        )
+                                    }
+                                },
+                                screenSecurityEnabled = uiState.screenSecurityEnabled,
+                                onToggleScreenSecurity = authViewModel::setScreenSecurity,
                                 onChangeServer = {
                                     chatViewModel.disconnect()
+                                    NotificationHelper.clearAllStackedHistory()
+                                    purgeLocalMediaCaches(applicationContext.cacheDir, imageLoader)
                                     authViewModel.goToServerSelect()
                                 },
                                 onLogout = {
                                     chatViewModel.disconnect()
+                                    NotificationHelper.clearAllStackedHistory()
+                                    purgeLocalMediaCaches(applicationContext.cacheDir, imageLoader)
                                     authViewModel.logout()
                                 },
                             )

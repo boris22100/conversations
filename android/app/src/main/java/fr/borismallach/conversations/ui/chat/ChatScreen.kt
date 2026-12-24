@@ -106,6 +106,7 @@ import fr.borismallach.conversations.push.ActiveChannelTracker
 import fr.borismallach.conversations.push.NotificationHelper
 import fr.borismallach.conversations.push.UnifiedPushManager
 import fr.borismallach.conversations.push.UnifiedPushStatusBus
+import fr.borismallach.conversations.security.openSafeExternalUrl
 import fr.borismallach.conversations.ui.icons.AppIcons
 import fr.borismallach.conversations.ui.theme.ConversationsTheme
 import kotlinx.coroutines.launch
@@ -119,6 +120,9 @@ fun ChatScreen(
     resolveUrl: (String) -> String,
     onToggleTheme: () -> Unit,
     onDisableUnifiedPush: () -> Unit = {},
+    onToggleDiscreetNotifications: (Boolean) -> Unit = {},
+    screenSecurityEnabled: Boolean = false,
+    onToggleScreenSecurity: (Boolean) -> Unit = {},
     onChangeServer: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -285,8 +289,8 @@ fun ChatScreen(
     LaunchedEffect(state.pendingJitsiUrl) {
         val url = state.pendingJitsiUrl ?: return@LaunchedEffect
         viewModel.consumePendingJitsiUrl()
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        if (!openSafeExternalUrl(context, url)) {
+            viewModel.showError("Lien visio bloqué : seule une URL HTTPS valide est autorisée.")
         }
     }
 
@@ -552,7 +556,9 @@ fun ChatScreen(
                                             }
                                         },
                                         onOpenUrl = { url ->
-                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                            if (!openSafeExternalUrl(context, url)) {
+                                                viewModel.showError("Lien externe bloqué : seul HTTPS est autorisé.")
+                                            }
                                         },
                                     )
                                 }
@@ -650,6 +656,8 @@ fun ChatScreen(
             onStartTotpSetup = viewModel::startTotpSetup,
             onVerifyTotp = viewModel::verifyTotpSetup,
             onDisableTotp = viewModel::disableTotp,
+            screenSecurityEnabled = screenSecurityEnabled,
+            onToggleScreenSecurity = onToggleScreenSecurity,
             onDismiss = { viewModel.openProfileModal(false) },
         )
     }
@@ -709,11 +717,12 @@ fun ChatScreen(
                 UnifiedPushManager.enableWithDistributor(context, pkg)
             },
             onDisablePush = onDisableUnifiedPush,
+            onToggleDiscreet = onToggleDiscreetNotifications,
             onTestLocalNotification = {
                 val ch = state.currentChannel
                 NotificationHelper.showPushNotification(
                     context = context,
-                    payload = UnifiedPushPayload(
+                    rawPayload = UnifiedPushPayload(
                         title = "Test Conversations${ch?.let { " (#${it.name})" } ?: ""}",
                         body = "Les notifications UnifiedPush sont opérationnelles.",
                         channelId = ch?.id ?: 0,
@@ -722,6 +731,7 @@ fun ChatScreen(
                         sender = "Conversations",
                         mention = true,
                     ),
+                    localDiscreet = pushStatus.isDiscreet,
                 )
             },
             onDismiss = { notificationsModalOpen = false },

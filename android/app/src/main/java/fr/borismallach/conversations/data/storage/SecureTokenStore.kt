@@ -26,6 +26,22 @@ class SecureTokenStore(context: Context) : SessionStorage {
         get() = prefs.getString(KEY_UP_ENDPOINT, "") ?: ""
         set(value) = prefs.edit().putString(KEY_UP_ENDPOINT, value.trim()).apply()
 
+    override var unifiedPushP256dh: String
+        get() = prefs.getString(KEY_UP_P256DH, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UP_P256DH, value.trim()).apply()
+
+    override var unifiedPushAuth: String
+        get() = prefs.getString(KEY_UP_AUTH, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UP_AUTH, value.trim()).apply()
+
+    override var discreetNotifications: Boolean
+        get() = prefs.getBoolean(KEY_DISCREET_NOTIFS, false)
+        set(value) = prefs.edit().putBoolean(KEY_DISCREET_NOTIFS, value).apply()
+
+    override var screenSecurityEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCREEN_SECURITY, false)
+        set(value) = prefs.edit().putBoolean(KEY_SCREEN_SECURITY, value).apply()
+
     override var lastSpaceId: Int
         get() = prefs.getInt(KEY_LAST_SPACE_ID, 1)
         set(value) = prefs.edit().putInt(KEY_LAST_SPACE_ID, value).apply()
@@ -35,8 +51,47 @@ class SecureTokenStore(context: Context) : SessionStorage {
         set(value) = prefs.edit().putInt(KEY_LAST_CHANNEL_ID, value).apply()
 
     override var outboxJson: String
-        get() = prefs.getString(KEY_OUTBOX_JSON, "[]") ?: "[]"
-        set(value) = prefs.edit().putString(KEY_OUTBOX_JSON, value).apply()
+        get() {
+            val enc = prefs.getString(KEY_OUTBOX_ENC, null)
+            if (enc != null) {
+                return try {
+                    decrypt(enc)
+                } catch (_: GeneralSecurityException) {
+                    prefs.edit().remove(KEY_OUTBOX_ENC).apply()
+                    "[]"
+                } catch (_: IllegalArgumentException) {
+                    prefs.edit().remove(KEY_OUTBOX_ENC).apply()
+                    "[]"
+                }
+            }
+            // Migration transparente depuis l'ancien stockage outbox en clair (v1.3.0)
+            val legacy = prefs.getString(KEY_OUTBOX_LEGACY, null) ?: return "[]"
+            if (legacy.isNotBlank() && legacy != "[]") {
+                runCatching {
+                    prefs.edit()
+                        .putString(KEY_OUTBOX_ENC, encrypt(legacy))
+                        .remove(KEY_OUTBOX_LEGACY)
+                        .apply()
+                }
+            } else {
+                prefs.edit().remove(KEY_OUTBOX_LEGACY).apply()
+            }
+            return legacy
+        }
+        set(value) {
+            val cleaned = value.trim()
+            if (cleaned.isEmpty() || cleaned == "[]") {
+                prefs.edit()
+                    .remove(KEY_OUTBOX_ENC)
+                    .remove(KEY_OUTBOX_LEGACY)
+                    .apply()
+            } else {
+                prefs.edit()
+                    .putString(KEY_OUTBOX_ENC, encrypt(cleaned))
+                    .remove(KEY_OUTBOX_LEGACY)
+                    .apply()
+            }
+        }
 
     override var cachedUserJson: String
         get() {
@@ -84,7 +139,10 @@ class SecureTokenStore(context: Context) : SessionStorage {
             editor.remove(KEY_ACCESS_TOKEN_ENC)
             editor.remove(KEY_CACHED_USER_ENC)
             editor.remove(KEY_UP_ENDPOINT)
-            editor.remove(KEY_OUTBOX_JSON)
+            editor.remove(KEY_UP_P256DH)
+            editor.remove(KEY_UP_AUTH)
+            editor.remove(KEY_OUTBOX_ENC)
+            editor.remove(KEY_OUTBOX_LEGACY)
         }
         editor.apply()
     }
@@ -164,8 +222,13 @@ class SecureTokenStore(context: Context) : SessionStorage {
         private const val KEY_CACHED_USER_ENC = "cached_user_enc"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_UP_ENDPOINT = "up_endpoint"
+        private const val KEY_UP_P256DH = "up_p256dh"
+        private const val KEY_UP_AUTH = "up_auth"
+        private const val KEY_DISCREET_NOTIFS = "discreet_notifs"
+        private const val KEY_SCREEN_SECURITY = "screen_security_flag_secure"
         private const val KEY_LAST_SPACE_ID = "last_space_id"
         private const val KEY_LAST_CHANNEL_ID = "last_channel_id"
-        private const val KEY_OUTBOX_JSON = "offline_outbox_json"
+        private const val KEY_OUTBOX_LEGACY = "offline_outbox_json"
+        private const val KEY_OUTBOX_ENC = "offline_outbox_enc"
     }
 }

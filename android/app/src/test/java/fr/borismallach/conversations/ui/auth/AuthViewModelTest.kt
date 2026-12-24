@@ -119,6 +119,7 @@ class AuthViewModelTest {
         storage.rememberServer(baseUrl)
         val vm = AuthViewModel(storage, allowCleartextForTests = true)
 
+        vm.oidcLoginUrl()
         vm.onOidcCallback(code = null, error = "provision_disabled").join()
         assertEquals(AppRoute.AUTH, vm.uiState.value.route)
         assertTrue(vm.uiState.value.errorMessage!!.contains("désactivée"))
@@ -129,6 +130,7 @@ class AuthViewModelTest {
             ),
         )
         server.enqueue(MockResponse().setResponseCode(200).setBody("[]"))
+        vm.oidcLoginUrl()
         vm.onOidcCallback(code = "one-time-code", error = null).join()
 
         assertEquals(AppRoute.AUTHENTICATED, vm.uiState.value.route)
