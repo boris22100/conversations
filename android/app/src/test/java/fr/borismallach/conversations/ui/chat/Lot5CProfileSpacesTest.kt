@@ -93,7 +93,7 @@ class Lot5CProfileSpacesTest {
                 """{"ok":true,"totp_enabled":true,"backup_codes":["AAAA-1111","BBBB-2222"],"access_token":"tok-2fa-3","token_type":"bearer"}""",
             ),
         )
-        vm.verifyTotpSetup("123456").join()
+        vm.verifyTotpSetup("123456", "password123").join()
         assertTrue(vm.uiState.value.currentUser.totpEnabled)
         assertEquals(2, vm.uiState.value.totpBackupCodes.size)
         assertEquals(listOf("tok-pwd-2", "tok-2fa-3"), rotated)
