@@ -23,19 +23,43 @@ from .. import database as db_mod
 from ..auth import COOKIE_NAME, COOKIE_SECURE, TOKEN_TTL_DAYS, get_current_user
 from ..ws import manager
 
+_BACKGROUND_TASKS: set[asyncio.Task] = set()
+
+# --- Ré-exports (refactor 1.5 R3) : l'implémentation vit dans des modules dédiés,
+# tous les sites `from ..services.common import X` (routeurs, tests, main.py) restent valides. ---
+from .account import _cleanup_deleted_user_files, _delete_user_account_db  # noqa: E402
+from .avatars import (  # noqa: E402
+    MAX_AVATAR_BYTES,
+    _process_avatar_bytes,
+    _remove_avatar_file,
+    format_avatar_url,
+    get_user_avatar_url,
+)
+from .gdpr import _build_gdpr_zip  # noqa: E402
+from .maintenance import (  # noqa: E402
+    RETENTION_DAYS,
+    _run_sqlite_backup,
+    _run_sqlite_vacuum,
+    _sweep_orphan_files,
+    run_retention_and_maintenance,
+)
+from .ratelimit import (  # noqa: E402
+    _RATE_BUCKET_EXPIRY,
+    _RATE_BUCKETS,
+    check_rate_limit,
+    clear_rate_key,
+    record_rate_event,
+)
+
 Image.MAX_IMAGE_PIXELS = 12_000_000  # M3 : 12 MP max (une image 5 Mo compressée peut décompresser des centaines de Mo)
 warnings.simplefilter("error", Image.DecompressionBombWarning)  # 12→24 MP : erreur au lieu d'un simple avertissement
 
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "25")) * 1024 * 1024
-RETENTION_DAYS = max(0, int(os.getenv("RETENTION_DAYS", "0")))
 VALID_STATUSES = ("online", "away", "busy", "offline")
 MAX_STORAGE_MB = int(os.getenv("MAX_STORAGE_MB", "1024"))
 MAX_STORAGE_BYTES = MAX_STORAGE_MB * 1024 * 1024
 MAX_AVATAR_BYTES = 5 * 1024 * 1024
 
-_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
-_RATE_BUCKET_EXPIRY: dict[str, float] = {}
-_BACKGROUND_TASKS: set[asyncio.Task] = set()
 
 
 def spawn_task(coro) -> asyncio.Task:
@@ -43,47 +67,6 @@ def spawn_task(coro) -> asyncio.Task:
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_TASKS.discard)
     return task
-
-
-def check_rate_limit(key: str, max_calls: int, window_sec: float) -> bool:
-    now = time.monotonic()
-    if len(_RATE_BUCKETS) > 256:
-        expired = [k for k, exp in _RATE_BUCKET_EXPIRY.items() if exp <= now]
-        for k in expired:
-            _RATE_BUCKETS.pop(k, None)
-            _RATE_BUCKET_EXPIRY.pop(k, None)
-
-    bucket = [t for t in _RATE_BUCKETS.get(key, ()) if now - t < window_sec]
-    if len(bucket) >= max_calls:
-        _RATE_BUCKETS[key] = bucket
-        _RATE_BUCKET_EXPIRY[key] = now + window_sec
-        # B6 : compteur de refus, exposé sous conversations_rate_limit_hits_total.
-        try:
-            from .metrics import incr_metric
-
-            incr_metric("rate_limit_hits_total")
-        except Exception:
-            pass
-        return False
-    bucket.append(now)
-    _RATE_BUCKETS[key] = bucket
-    _RATE_BUCKET_EXPIRY[key] = now + window_sec
-    return True
-
-
-def record_rate_event(key: str, window_sec: float) -> int:
-    """Enregistre un événement (ex. échec de connexion) et renvoie le total courant."""
-    now = time.monotonic()
-    bucket = [t for t in _RATE_BUCKETS.get(key, ()) if now - t < window_sec]
-    bucket.append(now)
-    _RATE_BUCKETS[key] = bucket
-    _RATE_BUCKET_EXPIRY[key] = now + window_sec
-    return len(bucket)
-
-
-def clear_rate_key(key: str) -> None:
-    _RATE_BUCKETS.pop(key, None)
-    _RATE_BUCKET_EXPIRY.pop(key, None)
 
 
 def get_dir_size(path: str) -> int:
@@ -233,47 +216,6 @@ async def require_channel_access(channel_id: int, user: dict = Depends(get_curre
         "members": members,
         "cname": cname,
     }
-
-
-def format_avatar_url(avatar_file: str | None) -> str:
-    return f"/api/avatars/{avatar_file}" if avatar_file else ""
-
-
-def _process_avatar_bytes(raw_bytes: bytes) -> bytes:
-    with Image.open(BytesIO(raw_bytes)) as img:
-        img = ImageOps.exif_transpose(img)
-        if img.mode not in ("RGB", "RGBA"):
-            img = img.convert("RGBA")
-        w, h = img.size
-        side = min(w, h)
-        left = (w - side) // 2
-        top = (h - side) // 2
-        cropped = img.crop((left, top, left + side, top + side))
-        resized = cropped.resize((256, 256), Image.Resampling.LANCZOS)
-        out = BytesIO()
-        resized.save(out, format="WEBP", quality=88)
-        return out.getvalue()
-
-
-def _remove_avatar_file(filename: str) -> None:
-    if not filename:
-        return
-    path = os.path.join(db_mod.AVATAR_DIR, os.path.basename(filename))
-    try:
-        if os.path.isfile(path):
-            os.remove(path)
-    except OSError:
-        pass
-
-
-async def get_user_avatar_url(user_id: int) -> str:
-    db = await db_mod.get_db()
-    try:
-        cur = await db.execute("SELECT avatar FROM users WHERE id = ?", (user_id,))
-        row = await cur.fetchone()
-        return format_avatar_url(row["avatar"] if row else "")
-    finally:
-        await db.close()
 
 
 async def get_user_display(db, user_id: int) -> str:
@@ -529,214 +471,6 @@ async def dispatch_outgoing_webhooks(channel_id: int, channel_name: str, usernam
                 await client.post(h["target_url"], content=body_bytes, headers=headers)
             except Exception:
                 pass
-
-
-async def _delete_user_account_db(db, target_id: int) -> tuple[str, list[str]]:
-    cur = await db.execute("SELECT avatar FROM users WHERE id = ?", (target_id,))
-    target_row = await cur.fetchone()
-    if not target_row:
-        raise HTTPException(404, "Utilisateur introuvable.")
-    old_avatar = target_row["avatar"] or ""
-
-    att_cur = await db.execute(
-        """
-        SELECT DISTINCT a.stored_name
-        FROM attachments a
-        JOIN messages m ON m.id = a.message_id
-        WHERE m.user_id = ?
-           OR m.channel_id IN (
-               SELECT id FROM channels
-               WHERE type = 'dm'
-                 AND id NOT IN (SELECT DISTINCT channel_id FROM channel_members WHERE user_id != ?)
-           )
-        """,
-        (target_id, target_id),
-    )
-    stored_files = [r["stored_name"] for r in await att_cur.fetchall() if r["stored_name"]]
-
-    await db.execute("UPDATE channels SET created_by = NULL WHERE created_by = ?", (target_id,))
-    await db.execute("DELETE FROM users WHERE id = ?", (target_id,))
-    await db.execute(
-        "DELETE FROM channels WHERE type = 'dm' AND id NOT IN (SELECT DISTINCT channel_id FROM channel_members)"
-    )
-    await db.commit()
-    return old_avatar, stored_files
-
-
-async def _cleanup_deleted_user_files(old_avatar: str, stored_files: list[str]) -> None:
-    if old_avatar:
-        old_path = os.path.join(db_mod.AVATAR_DIR, os.path.basename(old_avatar))
-        if os.path.isfile(old_path):
-            await asyncio.to_thread(os.remove, old_path)
-    for fname in stored_files:
-        fpath = os.path.join(db_mod.UPLOAD_DIR, os.path.basename(fname))
-        if os.path.isfile(fpath):
-            try:
-                await asyncio.to_thread(os.remove, fpath)
-            except OSError:
-                pass
-
-
-def _build_gdpr_zip(
-    zip_path: str,
-    profile_data: dict,
-    channels_data: list[dict],
-    messages_data: list[dict],
-    dm_messages_data: list[dict],
-    reactions_data: list[dict],
-    attachments_data: list[dict],
-) -> None:
-    exported_at = datetime.now(timezone.utc).isoformat()
-    readme = (
-        f"Export personnel RGPD — Conversations\n"
-        f"Utilisateur : {profile_data['username']} (ID #{profile_data['id']})\n"
-        f"Date d'export (UTC) : {exported_at}\n\n"
-        f"Contenu de l'archive :\n"
-        f"- profile.json : informations de profil et paramètres\n"
-        f"- channels.json : canaux accessibles ({len(channels_data)})\n"
-        f"- messages.json : messages publiés par le compte ({len(messages_data)})\n"
-        f"- dm_messages.json : historique des messages directs ({len(dm_messages_data)})\n"
-        f"- reactions.json : réactions ajoutées ({len(reactions_data)})\n"
-        f"- attachments/ : pièces jointes et notes vocales envoyées ({len(attachments_data)})\n"
-    )
-    clean_attachments = []
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("README.txt", readme)
-        zf.writestr("profile.json", json.dumps(profile_data, ensure_ascii=False, indent=2))
-        zf.writestr("channels.json", json.dumps(channels_data, ensure_ascii=False, indent=2))
-        zf.writestr("messages.json", json.dumps(messages_data, ensure_ascii=False, indent=2))
-        zf.writestr("dm_messages.json", json.dumps(dm_messages_data, ensure_ascii=False, indent=2))
-        zf.writestr("reactions.json", json.dumps(reactions_data, ensure_ascii=False, indent=2))
-
-        avatar_file = profile_data.get("avatar") or ""
-        if avatar_file:
-            av_path = os.path.join(db_mod.AVATAR_DIR, os.path.basename(avatar_file))
-            if os.path.isfile(av_path):
-                zf.write(av_path, arcname=f"avatar/{os.path.basename(avatar_file)}")
-
-        for att in attachments_data:
-            stored = os.path.basename(att.get("stored_name") or "")
-            safe_orig = re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(att.get("filename") or "fichier"))
-            arcname = f"attachments/{att['id']}_{safe_orig}"
-            src_path = os.path.join(db_mod.UPLOAD_DIR, stored) if stored else ""
-            included = False
-            if src_path and os.path.isfile(src_path):
-                zf.write(src_path, arcname=arcname)
-                included = True
-            clean_attachments.append({
-                "id": att["id"],
-                "message_id": att["message_id"],
-                "filename": att["filename"],
-                "mime_type": att["mime_type"],
-                "size": att["size"],
-                "is_voice": bool(att["is_voice"]),
-                "created_at": att["created_at"],
-                "archive_path": arcname if included else None,
-            })
-        zf.writestr("attachments.json", json.dumps(clean_attachments, ensure_ascii=False, indent=2))
-
-
-def _run_sqlite_backup(src_path: str, dst_path: str):
-    src = sqlite3.connect(src_path)
-    dst = sqlite3.connect(dst_path)
-    try:
-        src.backup(dst)
-    finally:
-        dst.close()
-        src.close()
-
-
-def _sweep_orphan_files(valid_uploads: set[str], valid_avatars: set[str]) -> int:
-    removed = 0
-    for folder, allowed in ((db_mod.UPLOAD_DIR, valid_uploads), (db_mod.AVATAR_DIR, valid_avatars)):
-        if not os.path.isdir(folder):
-            continue
-        for entry in os.listdir(folder):
-            if entry.startswith(".") or entry in allowed:
-                continue
-            full_path = os.path.join(folder, entry)
-            if os.path.isfile(full_path):
-                try:
-                    os.remove(full_path)
-                    removed += 1
-                except OSError:
-                    pass
-    return removed
-
-
-def _run_sqlite_vacuum(db_path: str) -> None:
-    conn = sqlite3.connect(db_path, timeout=10.0)
-    try:
-        conn.execute("VACUUM;")
-    finally:
-        conn.close()
-
-
-async def run_retention_and_maintenance(retention_days: int | None = None, vacuum: bool = False) -> dict:
-    days = RETENTION_DAYS if retention_days is None else max(0, int(retention_days))
-    deleted_messages = 0
-
-    db = await db_mod.get_db()
-    try:
-        # C16 : purge des sessions (C11) dont le jeton ne peut plus être valide —
-        # un JWT expire TOKEN_TTL_DAYS jours après la création de sa session ; au-delà
-        # de TTL + 1 jour de marge, la ligne de session est morte. Purge indépendante
-        # de RETENTION_DAYS (qui ne concerne que messages et journal d'audit).
-        session_cutoff = f"-{TOKEN_TTL_DAYS + 1} days"
-        s_cur = await db.execute(
-            "DELETE FROM sessions WHERE created_at < datetime('now', ?)",
-            (session_cutoff,),
-        )
-        deleted_expired_sessions = max(0, s_cur.rowcount or 0)
-
-        if days > 0:
-            cutoff_modifier = f"-{days} days"
-            cur = await db.execute(
-                "DELETE FROM messages WHERE created_at < datetime('now', ?)",
-                (cutoff_modifier,),
-            )
-            deleted_messages = max(0, cur.rowcount or 0)
-            await db.execute(
-                "DELETE FROM audit_logs WHERE created_at < datetime('now', ?)",
-                (cutoff_modifier,),
-            )
-
-        u_cur = await db.execute("SELECT stored_name FROM attachments")
-        valid_uploads = {os.path.basename(r["stored_name"]) for r in await u_cur.fetchall() if r["stored_name"]}
-
-        av_cur = await db.execute(
-            """
-            SELECT avatar FROM users WHERE avatar != ''
-            UNION
-            SELECT avatar FROM incoming_webhooks WHERE avatar != ''
-            """
-        )
-        valid_avatars = {os.path.basename(r["avatar"]) for r in await av_cur.fetchall() if r["avatar"]}
-
-        await db.execute("INSERT INTO messages_fts(messages_fts) VALUES('optimize');")
-        await db.commit()
-        await db.execute("PRAGMA optimize;")
-        try:
-            await db.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-        except sqlite3.OperationalError:
-            await db.execute("PRAGMA wal_checkpoint(PASSIVE);")
-    finally:
-        await db.close()
-
-    deleted_orphans = await asyncio.to_thread(_sweep_orphan_files, valid_uploads, valid_avatars)
-    if vacuum and os.path.exists(db_mod.DB_PATH):
-        await asyncio.to_thread(_run_sqlite_vacuum, db_mod.DB_PATH)
-
-    db_size = os.path.getsize(db_mod.DB_PATH) if os.path.exists(db_mod.DB_PATH) else 0
-    return {
-        "ok": True,
-        "retention_days": days,
-        "deleted_messages": deleted_messages,
-        "deleted_expired_sessions": deleted_expired_sessions,
-        "deleted_orphan_files": deleted_orphans,
-        "vacuumed": vacuum,
-        "db_size_bytes": db_size,
-    }
 
 
 async def broadcast_channel_event(channel_id: int, ctype: str, members: list[int], payload: dict) -> None:
