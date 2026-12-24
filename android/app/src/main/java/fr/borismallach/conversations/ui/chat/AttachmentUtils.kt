@@ -97,11 +97,9 @@ fun stripExifAndCompressImage(file: PickedUploadFile, maxDim: Int = MAX_IMAGE_DI
     }.getOrDefault(file)
 }
 
-/**
- * M14 : allowlist stricte des MIME ouvrables via ACTION_VIEW. Un fichier dont le
- * type n'est pas explicitement autorisé (text/html, XML, scripts, types inconnus,
- * */*) ne peut pas être confié à une application externe.
- */
+// M14 : allowlist stricte des MIME ouvrables via ACTION_VIEW. Un fichier dont le
+// type n'est pas explicitement autorisé (text/html, XML, scripts, types inconnus
+// ou MIME générique) ne peut pas être confié à une application externe.
 private val SAFE_VIEW_MIME_PREFIXES = listOf("image/", "audio/", "video/")
 private val SAFE_VIEW_MIME_EXACT = setOf(
     "text/plain",
