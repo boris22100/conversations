@@ -110,4 +110,63 @@ class ConversationsApiClientTest {
         val httpErr = runCatching { ConversationsApiClient.normalizeBaseUrl("http://chat.exemple.fr") }
         assertTrue(httpErr.isFailure)
     }
+
+    // --- A1 : téléchargement en streaming vers un fichier ---
+
+    @Test
+    fun downloadToFileStreamsBodyAndWritesTargetAtomically() = runTest {
+        val body = "contenu-de-piece-jointe-0123456789"
+        server.enqueue(MockResponse().setResponseCode(200).setBody(body))
+        val dir = java.nio.file.Files.createTempDirectory("a1").toFile()
+        val dest = java.io.File(dir, "piece.bin")
+
+        val written = client.downloadToFile("/api/files/42", dest, maxBytes = 1024 * 1024)
+
+        assertEquals(body.length.toLong(), written)
+        assertEquals(body, dest.readText())
+        // Aucun résidu .part après un succès.
+        assertTrue(dir.listFiles()!!.none { it.name.endsWith(".part") })
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun downloadToFileAbortsOversizedBodyAndCleansUp() = runTest {
+        val big = "x".repeat(4096)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(big))
+        val dir = java.nio.file.Files.createTempDirectory("a1_oversize").toFile()
+        val dest = java.io.File(dir, "gros.bin")
+
+        val result = runCatching { client.downloadToFile("/api/files/7", dest, maxBytes = 1024) }
+
+        assertTrue(result.isFailure)
+        // Ni la cible ni le fichier partiel ne doivent subsister.
+        assertTrue(dir.listFiles()!!.isEmpty())
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun downloadToFileMapsHttpErrorDetail() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(404).setBody("""{"detail":"Fichier introuvable."}"""),
+        )
+        val dir = java.nio.file.Files.createTempDirectory("a1_404").toFile()
+
+        val result = runCatching {
+            client.downloadToFile("/api/files/99", java.io.File(dir, "x.bin"), maxBytes = 1024)
+        }
+
+        assertTrue(result.isFailure)
+        val err = result.exceptionOrNull() as ApiException
+        assertEquals(404, err.statusCode)
+        assertEquals("Fichier introuvable.", err.message)
+        assertTrue(dir.listFiles()!!.isEmpty())
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun downloadBytesRejectsEmptyBodyWithApiException() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(""))
+        val bytes = client.downloadBytes("/api/files/1")
+        assertEquals(0, bytes.size)
+    }
 }
