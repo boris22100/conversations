@@ -2,12 +2,14 @@ package fr.borismallach.conversations.data.network
 
 import android.content.Context
 import coil.ImageLoader
+import fr.borismallach.conversations.BuildConfig
 import fr.borismallach.conversations.data.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.ConnectionSpec
+import okhttp3.CertificatePinner
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -41,11 +43,21 @@ class ConversationsApiClient(
         encodeDefaults = true
     }
 
+    /**
+     * A6 : épinglage de certificat optionnel (build dédié à une instance).
+     * `CONVERSATIONS_PIN_SPKI` (Gradle) contient des hachages SPKI SHA-256
+     * séparés par `|` (format OkHttp `sha256/...`). Les épingles s'appliquent à
+     * l'hôte du serveur configuré au démarrage — prévu pour les déploiements
+     * mono-instance avec autorité de certification privée.
+     */
+    private val certificatePinner: CertificatePinner? = buildCertificatePinner(baseUrlProvider)
+
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
+        .apply { certificatePinner?.let { certificatePinner(it) } }
         .connectionSpecs(
             if (allowCleartextForTests) {
                 listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.CLEARTEXT)
@@ -401,6 +413,22 @@ class ConversationsApiClient(
 
     companion object {
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+        /** A6 : construit le CertificatePinner si des épingles SPKI sont définies à la construction. */
+        private fun buildCertificatePinner(baseUrlProvider: () -> String): CertificatePinner? {
+            val pins = BuildConfig.PINNED_SPKI_SHA256.split("|")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            if (pins.isEmpty()) return null
+            val base = normalizeBaseUrl(baseUrlProvider(), allowHttp = false)
+            val host = base.toHttpUrlOrNull()?.host
+                ?: throw IllegalStateException(
+                    "Épinglage de certificat activé : l'URL du serveur doit être connue au démarrage.",
+                )
+            return CertificatePinner.Builder().apply {
+                pins.forEach { add(host, it) }
+            }.build()
+        }
 
         fun normalizeBaseUrl(raw: String, allowHttp: Boolean = false): String {
             val trimmed = raw.trim().trimEnd('/')

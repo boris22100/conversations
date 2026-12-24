@@ -9,6 +9,15 @@ val appId = providers.gradleProperty("CONVERSATIONS_APP_ID").get()
 val appVersionName = providers.gradleProperty("CONVERSATIONS_VERSION_NAME").get()
 val appVersionCode = providers.gradleProperty("CONVERSATIONS_VERSION_CODE").get().toInt()
 
+// A6 : épinglage de certificat optionnel (build dédié mono-instance).
+// -PCONVERSATIONS_PIN_SPKI="sha256/AAAA...|sha256/BBBB..." (hachages SPKI, format OkHttp).
+val pinSpki = (project.findProperty("CONVERSATIONS_PIN_SPKI") as String?)
+    ?.split("|")
+    ?.map { it.trim() }
+    ?.filter { it.isNotBlank() }
+    ?.joinToString("|")
+    .orEmpty()
+
 val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
 val keyAliasEnv = System.getenv("ANDROID_KEY_ALIAS")
@@ -36,6 +45,7 @@ android {
         // domaine de l'instance à définir via -PAPP_LINK_HOST=chat.mondomaine.fr
         manifestPlaceholders["appLinkHost"] =
             (project.findProperty("APP_LINK_HOST") as String?) ?: "applinks.conversations.invalid"
+        buildConfigField("String", "PINNED_SPKI_SHA256", "\"$pinSpki\"")
     }
 
     signingConfigs {
