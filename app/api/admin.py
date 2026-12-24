@@ -39,7 +39,7 @@ class InviteCreate(BaseModel):
 
 
 @router.get("/api/settings")
-async def get_settings(user: dict = Depends(get_current_user)):
+async def get_settings(user: dict = Depends(require_admin)):
     db = await db_mod.get_db()
     try:
         cur = await db.execute("SELECT key, value FROM settings")

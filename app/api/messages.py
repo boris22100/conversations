@@ -13,6 +13,7 @@ from ..services.common import (
     is_valid_emoji,
     require_channel_access,
 )
+from ..services.common import broadcast_channel_event
 from ..ws import manager
 
 router = APIRouter()
@@ -144,10 +145,7 @@ async def edit_message(message_id: int, payload: MessageEdit, user: dict = Depen
         "content": new_content,
         "edited_at": edited_at,
     }
-    if ctype == "public":
-        await manager.broadcast_all(event)
-    else:
-        await manager.send_to_users(members, event)
+    await broadcast_channel_event(msg["channel_id"], ctype, members, event)
     return {"ok": True, "id": message_id, "content": new_content, "edited_at": edited_at}
 
 
@@ -214,10 +212,7 @@ async def toggle_pin_message(message_id: int, user: dict = Depends(get_current_u
         "message_id": message_id,
         "pinned": bool(new_pinned),
     }
-    if ctype == "public":
-        await manager.broadcast_all(event)
-    else:
-        await manager.send_to_users(members, event)
+    await broadcast_channel_event(msg["channel_id"], ctype, members, event)
     return {"ok": True, "message_id": message_id, "pinned": bool(new_pinned)}
 
 
@@ -251,10 +246,7 @@ async def delete_message(message_id: int, user: dict = Depends(get_current_user)
             pass
 
     event = {"type": "message_deleted", "channel_id": msg["channel_id"], "message_id": message_id}
-    if ctype == "public":
-        await manager.broadcast_all(event)
-    else:
-        await manager.send_to_users(members, event)
+    await broadcast_channel_event(msg["channel_id"], ctype, members, event)
     return {"ok": True}
 
 
@@ -290,10 +282,7 @@ async def toggle_reaction(message_id: int, payload: ReactionPayload, user: dict 
             reactions.setdefault(r["emoji"], []).append({"user_id": r["user_id"], "username": r["username"]})
 
         event = {"type": "reaction_update", "channel_id": msg["channel_id"], "message_id": message_id, "reactions": reactions}
-        if ctype == "public":
-            await manager.broadcast_all(event)
-        else:
-            await manager.send_to_users(members, event)
+        await broadcast_channel_event(msg["channel_id"], ctype, members, event)
         return {"ok": True, "reactions": reactions}
     finally:
         await db.close()

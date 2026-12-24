@@ -23,16 +23,56 @@ class SecureTokenStore(context: Context) : SessionStorage {
         set(value) = prefs.edit().putBoolean(KEY_DARK_THEME, value).apply()
 
     override var unifiedPushEndpoint: String
-        get() = prefs.getString(KEY_UP_ENDPOINT, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_UP_ENDPOINT, value.trim()).apply()
+        get() = readEncryptedUpValue(KEY_UP_ENDPOINT_ENC, KEY_UP_ENDPOINT)
+        set(value) = writeEncryptedUpValue(KEY_UP_ENDPOINT_ENC, KEY_UP_ENDPOINT, value.trim())
 
     override var unifiedPushP256dh: String
-        get() = prefs.getString(KEY_UP_P256DH, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_UP_P256DH, value.trim()).apply()
+        get() = readEncryptedUpValue(KEY_UP_P256DH_ENC, KEY_UP_P256DH)
+        set(value) = writeEncryptedUpValue(KEY_UP_P256DH_ENC, KEY_UP_P256DH, value.trim())
 
     override var unifiedPushAuth: String
-        get() = prefs.getString(KEY_UP_AUTH, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_UP_AUTH, value.trim()).apply()
+        get() = readEncryptedUpValue(KEY_UP_AUTH_ENC, KEY_UP_AUTH)
+        set(value) = writeEncryptedUpValue(KEY_UP_AUTH_ENC, KEY_UP_AUTH, value.trim())
+
+    /**
+     * M14 : lit une clé UnifiedPush chiffrée (Keystore AES-256-GCM), avec migration
+     * transparente depuis l'ancien stockage en clair (v1.3.1 et antérieur).
+     */
+    private fun readEncryptedUpValue(encKey: String, legacyKey: String): String {
+        val enc = prefs.getString(encKey, null)
+        if (enc != null) {
+            return try {
+                decrypt(enc)
+            } catch (_: GeneralSecurityException) {
+                prefs.edit().remove(encKey).apply()
+                ""
+            } catch (_: IllegalArgumentException) {
+                prefs.edit().remove(encKey).apply()
+                ""
+            }
+        }
+        // Migration transparente : chiffre puis supprime l'ancienne valeur en clair.
+        val legacy = prefs.getString(legacyKey, null) ?: return ""
+        if (legacy.isNotBlank()) {
+            runCatching {
+                prefs.edit()
+                    .putString(encKey, encrypt(legacy))
+                    .remove(legacyKey)
+                    .apply()
+            }
+        } else {
+            prefs.edit().remove(legacyKey).apply()
+        }
+        return legacy
+    }
+
+    private fun writeEncryptedUpValue(encKey: String, legacyKey: String, value: String) {
+        if (value.isBlank()) {
+            prefs.edit().remove(encKey).remove(legacyKey).apply()
+        } else {
+            prefs.edit().putString(encKey, encrypt(value)).remove(legacyKey).apply()
+        }
+    }
 
     override var discreetNotifications: Boolean
         get() = prefs.getBoolean(KEY_DISCREET_NOTIFS, false)
@@ -141,6 +181,9 @@ class SecureTokenStore(context: Context) : SessionStorage {
             editor.remove(KEY_UP_ENDPOINT)
             editor.remove(KEY_UP_P256DH)
             editor.remove(KEY_UP_AUTH)
+            editor.remove(KEY_UP_ENDPOINT_ENC)
+            editor.remove(KEY_UP_P256DH_ENC)
+            editor.remove(KEY_UP_AUTH_ENC)
             editor.remove(KEY_OUTBOX_ENC)
             editor.remove(KEY_OUTBOX_LEGACY)
         }
@@ -224,6 +267,9 @@ class SecureTokenStore(context: Context) : SessionStorage {
         private const val KEY_UP_ENDPOINT = "up_endpoint"
         private const val KEY_UP_P256DH = "up_p256dh"
         private const val KEY_UP_AUTH = "up_auth"
+        private const val KEY_UP_ENDPOINT_ENC = "up_endpoint_enc"
+        private const val KEY_UP_P256DH_ENC = "up_p256dh_enc"
+        private const val KEY_UP_AUTH_ENC = "up_auth_enc"
         private const val KEY_DISCREET_NOTIFS = "discreet_notifs"
         private const val KEY_SCREEN_SECURITY = "screen_security_flag_secure"
         private const val KEY_LAST_SPACE_ID = "last_space_id"

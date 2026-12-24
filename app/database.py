@@ -6,7 +6,7 @@ DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
@@ -73,6 +73,13 @@ COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
         "Réparation colonne avatar sur spaces (correctif migration v7)",
         [
             ("spaces", "avatar", "avatar TEXT NOT NULL DEFAULT ''"),
+        ],
+    ),
+    (
+        10,
+        "Colonne email sur users (liaison OIDC par e-mail vérifié, M11)",
+        [
+            ("users", "email", "email TEXT NOT NULL DEFAULT ''"),
         ],
     ),
 ]
@@ -257,6 +264,7 @@ async def init_db():
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT UNIQUE NOT NULL,
                 password_hash TEXT NOT NULL,
+                email TEXT NOT NULL DEFAULT '',
                 role TEXT NOT NULL DEFAULT 'member',
                 display_name TEXT NOT NULL DEFAULT '',
                 bio TEXT NOT NULL DEFAULT '',

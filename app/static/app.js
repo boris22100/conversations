@@ -1252,6 +1252,7 @@ function refreshProfile2FAUI() {
   $("prof-2fa-setup-area").classList.add("hidden");
   $("prof-2fa-backup-box").classList.add("hidden");
   $("prof-2fa-code").value = "";
+  $("prof-2fa-pwd").value = "";
   $("prof-2fa-disable-pwd").value = "";
 }
 
@@ -1273,7 +1274,7 @@ $("btn-2fa-verify").onclick = async () => {
   try {
     const data = await api("/api/profile/2fa/verify", {
       method: "POST",
-      body: JSON.stringify({ code: $("prof-2fa-code").value }),
+      body: JSON.stringify({ code: $("prof-2fa-code").value, password: $("prof-2fa-pwd").value }),
     });
     state.me.totp_enabled = true;
     refreshProfile2FAUI();

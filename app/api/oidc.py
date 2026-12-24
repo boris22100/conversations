@@ -86,6 +86,22 @@ def _auto_link_email(claims: dict, cfg: dict) -> str | None:
     return verified_email
 
 
+async def _find_autolink_candidate(db, verified_email: str):
+    """M11 : retrouve le compte local à lier par e-mail complet STOCKÉ et VÉRIFIÉ.
+
+    Fail-closed : seuls les comptes dont la colonne users.email est renseignée
+    (e-mails vérifiés stockés par le provisionnement OIDC) peuvent être liés ;
+    les comptes déjà liés (oidc_sub non vide) sont exclus ; en cas d'ambiguïté,
+    aucune liaison.
+    """
+    u_cur = await db.execute(
+        "SELECT id, username, role, oidc_sub FROM users WHERE email != '' AND LOWER(email) = ?",
+        (verified_email.strip().lower(),),
+    )
+    matches = [r for r in await u_cur.fetchall() if not r["oidc_sub"]]
+    return matches[0] if len(matches) == 1 else None
+
+
 async def _fetch_oidc_metadata(issuer: str) -> dict:
     if issuer in _DISCOVERY_CACHE:
         return _DISCOVERY_CACHE[issuer]
@@ -167,7 +183,10 @@ async def oidc_public_config():
     }
 
 
-MOBILE_OIDC_REDIRECT = "conversations://auth/callback"
+# Redirection du callback OIDC mobile : scheme custom par défaut, mais App Links HTTPS
+# recommandé (C3) — configurer MOBILE_OIDC_REDIRECT_URL=https://MON_DOMAINE/auth/callback
+# et définir APP_LINK_HOST à la construction de l'APK + /.well-known/assetlinks.json côté serveur.
+MOBILE_OIDC_REDIRECT = (os.getenv("MOBILE_OIDC_REDIRECT_URL") or "").strip() or "conversations://auth/callback"
 _MOBILE_OIDC_CODES: dict[str, tuple[int, float]] = {}
 
 
@@ -300,24 +319,23 @@ async def oidc_callback(
     db = await db_mod.get_db()
     try:
         # 1. Recherche par oidc_sub déjà lié (seul chemin actif par défaut)
-        cur = await db.execute("SELECT id, username, role FROM users WHERE oidc_sub = ?", (sub,))
+        cur = await db.execute(
+            "SELECT id, username, role, email FROM users WHERE oidc_sub = ?", (sub,)
+        )
         user_row = await cur.fetchone()
         just_linked = False
 
         # 2. Liaison automatique UNIQUEMENT si OIDC_AUTO_LINK=true ET email_verified=True
-        #    K2 : correspondance sur l'e-mail complet STOCKÉ localement (username == e-mail),
-        #    jamais sur la partie locale (local-part) ; domaine restreint si
-        #    OIDC_AUTO_LINK_DOMAINS est défini.
+        #    K2/M11 : correspondance sur l'e-mail complet STOCKÉ et VÉRIFIÉ (colonne
+        #    users.email), jamais sur la partie locale du username ; domaine
+        #    restreint si OIDC_AUTO_LINK_DOMAINS est défini ; fail-closed.
         verified_email = _auto_link_email(claims, cfg)
         if not user_row and verified_email:
-            u_cur = await db.execute(
-                "SELECT id, username, role, oidc_sub FROM users WHERE LOWER(username) = ?",
-                (verified_email,),
-            )
-            matches = [r for r in await u_cur.fetchall() if not r["oidc_sub"]]
-            if len(matches) == 1:
-                existing = matches[0]
-                await db.execute("UPDATE users SET oidc_sub = ? WHERE id = ?", (sub, existing["id"]))
+            existing = await _find_autolink_candidate(db, verified_email)
+            if existing:
+                await db.execute(
+                    "UPDATE users SET oidc_sub = ? WHERE id = ?", (sub, existing["id"])
+                )
                 await log_audit_event(
                     db,
                     int(existing["id"]),
@@ -332,11 +350,22 @@ async def oidc_callback(
                 user_row = existing
                 just_linked = True
 
+        # M11 : si le compte est déjà lié par sub mais n'a pas d'e-mail stocké
+        # (comptes liés avant la v1.3.2), on complète avec l'e-mail vérifié.
+        if user_row and verified_email and not user_row["email"]:
+            await db.execute(
+                "UPDATE users SET email = ? WHERE id = ? AND email = ''",
+                (verified_email, user_row["id"]),
+            )
+
         # 3. Provisionnement automatique d'un nouveau compte si autorisé (sans jamais écraser un compte existant)
         if not user_row:
             if not cfg["auto_provision"]:
                 return _oidc_error_redirect("provision_disabled", is_mobile)
 
+            # M12 : verrou d'écriture immédiat — un seul premier utilisateur admin.
+            if not db.in_transaction:
+                await db.execute("BEGIN IMMEDIATE")
             cnt_cur = await db.execute("SELECT COUNT(*) AS c FROM users")
             is_first_user = int((await cnt_cur.fetchone())["c"]) == 0
             role = "admin" if is_first_user else "member"
@@ -352,9 +381,16 @@ async def oidc_callback(
                 final_uname = f"{base_uname[:20]}_{suffix}"
 
             display_name = str(claims.get("name") or "").strip()[:40]
+            # M11 : on ne stocke l'e-mail que s'il est vérifié par l'IdP — la colonne
+            # users.email ne contient que des e-mails vérifiés (fail-closed pour l'auto-link).
+            stored_email = ""
+            if claims.get("email_verified") is True:
+                candidate = str(claims.get("email") or "").strip().lower()
+                if "@" in candidate:
+                    stored_email = candidate
             ins = await db.execute(
-                "INSERT INTO users (username, password_hash, role, display_name, oidc_sub) VALUES (?, ?, ?, ?, ?)",
-                (final_uname, hash_password(secrets.token_urlsafe(32)), role, display_name, sub),
+                "INSERT INTO users (username, password_hash, email, role, display_name, oidc_sub) VALUES (?, ?, ?, ?, ?, ?)",
+                (final_uname, hash_password(secrets.token_urlsafe(32)), stored_email, role, display_name, sub),
             )
             new_uid = int(ins.lastrowid)
             await db.execute(

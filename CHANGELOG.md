@@ -2,13 +2,44 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
-## [Non publié]
+## [1.3.2] - 2026-12-24
 
-### Sécurité & Fiabilité (durcissement post-audit v1.3.1)
-- **Anti-TOCTOU sur UnifiedPush (DNS rebinding)** : `_send_single_unifiedpush` se connecte désormais sur l'IP **validée** lors de la résolution (`https://IP:port`), avec conservation du SNI (`extensions={"sni_hostname"}`) et de l'en-tête `Host` sur le nom d'hôte — un rebinding DNS entre la validation et la connexion ne peut plus rediriger la requête vers une adresse interne. L'enregistrement stocke toujours le nom d'hôte d'origine (nouvelle fonction pure `_resolve_unifiedpush_target`, support IPv6 avec crochets).
-- **Protection du dernier propriétaire d'Espace** : `PATCH /api/spaces/{id}/members/{uid}` refuse la rétrogradation du dernier `owner` (400), comme pour son retrait — un espace ne peut plus être orphelin de propriétaire par erreur.
-- **Suppression d'Espace : purge des fichiers** : `DELETE /api/spaces/{id}` supprime désormais du disque les pièces jointes des canaux de l'espace (la cascade SQLite ne nettoie que la BDD) — plus de fichiers orphelins.
-- **Tests** : +2 régressions (`test_unifiedpush_anti_toctou_pinned_ip` avec IPv6 et capture httpx, `test_space_last_owner_demotion_guard_and_file_cleanup`) — **91 tests**.
+### Sécurité critique (cloisonnement inter-espaces)
+- **Fuite inter-espaces via WebSocket (C1)** : pour les canaux publics, `broadcast_all()` (toute l'instance) est remplacé partout par `broadcast_channel_event()` — diffusion restreinte aux **membres de l'espace** (messages, typing, édition, épinglage, suppression, réactions, uploads, webhooks entrants, sondages, Jitsi). Les événements `channels_refresh` restent globaux mais ne transportent aucun contenu (refetch scopé côté client).
+- **Présence cloisonnée (C1)** : `presence_map` et `broadcast_presence` ne révèlent plus les utilisateurs connectés de toute l'instance — chaque utilisateur ne voit que les membres des espaces auxquels il appartient (`presence_scope_fn` injectée au lifespan, diffusion per-user).
+- **Web Push inter-espaces (C2)** : la requête des subscriptions Web Push des canaux publics joint désormais `space_members` (comme UnifiedPush) — plus d'extrait de message d'un espace étranger dans les notifications.
+- **Deep link OIDC Android (C3)** : App Links HTTPS avec `android:autoVerify="true"` (`https://<APP_LINK_HOST>/auth/callback`) en plus du scheme custom conservé en repli ; `MainActivity` accepte les deux chemins.
+
+### Durcissement backend
+- **SSRF webhooks sortants (M1)** : validation stricte des URL (`validate_outgoing_webhook_url`) — http(s) sans identifiants, résolution DNS, refus des IP privées/boucle/link-local et des domaines `.local`/`.internal`/`.arpa` (optimable via `WEBHOOKS_ALLOW_PRIVATE=true`) ; invalidation à la création (400).
+- **Allowlist MIME des uploads (M2)** : seuls les types image/audio/video et une liste de documents sûrs (PDF, archives, Office/OpenDocument, texte/CSV/Markdown, JSON) sont acceptés — `text/html`, SVG, XML, scripts et autres types actifs sont refusés (400).
+- **Pillow DecompressionBomb (M3)** : `Image.MAX_IMAGE_PIXELS = 12_000_000` avec `DecompressionBombWarning` converti en erreur — une image de 20 à 40 MP est désormais rejetée au lieu d'être seulement « avertie ».
+- **`/api/settings` réservé aux admins (M5)** : `require_admin` au lieu de `get_current_user`.
+- **`/healthz` sans fuite (M6)** : la BDD indisponible renvoie `"db": "unavailable"` au lieu du texte de l'exception.
+- **Invite `max_uses=0` (M8)** : les invitations illimitées sont acceptées sur `/api/invites/{code}/join` (garde `max_uses > 0` aligné sur register) et l'incrément `uses` est protégé en concurrence (UPDATE atomique).
+- **2FA protégé par mot de passe (M9)** : `/api/profile/2fa/verify` exige le mot de passe courant (rate-limit dédié 5/60 s) et `/api/profile/2fa/setup` refuse (400) si le 2FA est déjà actif — une session volée ne peut plus ni activer le 2FA ni verrouiller la victime. Web (`app.js`) et Android mis à jour.
+- **bcrypt > 72 octets (M4)** : validation de longueur (400) sur register/login/2FA/profil/suppression au lieu d'un `ValueError` → 500.
+- **Avatar `Cache-Control: private` (M13)** : réponse d'endpoint authentifié non mise en cache par les intermédiaires.
+- **Race « premier admin » (M12)** : `BEGIN IMMEDIATE` avant le `COUNT(*)` dans register et le provisionnement OIDC — deux inscriptions simultanées sur instance vierge ne peuvent plus créer deux admins.
+- **Liaison OIDC fonctionnelle et fail-closed (M11)** : nouvelle colonne `users.email` (migration `user_version` 9 → 10, e-mails vérifiés uniquement) ; `OIDC_AUTO_LINK` matche désormais sur l'e-mail complet **stocké et vérifié** (`_find_autolink_candidate` : compte non lié, candidat unique, casse insensible) et jamais sur le nom d'utilisateur — auparavant code mort ; complétion de l'e-mail lors des connexions suivantes des comptes déjà liés.
+
+### Android
+- **Clés UnifiedPush chiffrées (M14)** : `endpoint`, `p256dh` et `auth` sont chiffrés Keystore AES-256-GCM (`SecureTokenStore`), avec migration transparente depuis l'ancien stockage en clair.
+- **Ouverture de pièces jointes restreinte (M14)** : allowlist stricte des MIME ouvrables via `ACTION_VIEW` (`isSafeToView`) — HTML/XML/scripts et types inconnus ne sont plus confiés à une application externe.
+- **Champ mot de passe pour l'activation 2FA** (M9) dans la modale profil.
+
+### CI / Docker
+- **Actions GitHub pinnées par SHA (M15)** : `android.yml` harmonisé avec `docker.yml` (checkout, setup-java, setup-gradle, upload-artifact).
+- **Tailwind CSS vérifié par SHA256 (M15)** : checksums officiels des binaires linux-x64/linux-arm64 dans le stage CSS du Dockerfile.
+- **Rate limiting documenté (M7)** : compteurs mémoire mono-processus (remis à zéro au redémarrage), `FORWARDED_ALLOW_IPS` requis derrière proxy — cf. `SECURITY.md`.
+
+### Correctifs repris du durcissement post-audit v1.3.1 (mergé en cours de release)
+- **Anti-TOCTOU sur UnifiedPush (DNS rebinding)** : `_send_single_unifiedpush` se connecte sur l'IP **validée** lors de la résolution (`https://IP:port`) avec conservation du SNI et de l'en-tête `Host` — un rebinding DNS entre validation et connexion ne peut plus rediriger la requête vers une adresse interne.
+- **Protection du dernier propriétaire d'Espace** : `PATCH /api/spaces/{id}/members/{uid}` refuse la rétrogradation du dernier `owner` (400).
+- **Suppression d'Espace : purge des fichiers** : `DELETE /api/spaces/{id}` supprime du disque les pièces jointes des canaux de l'espace (la cascade SQLite ne nettoie que la BDD).
+
+### Tests
+- Régressions ajoutées : cloisonnement WS + présence (C1), Web Push scopé (C2), anti-TOCTOU UnifiedPush épinglé-IP (IPv4/IPv6), dernier owner + purge fichiers, auto-link OIDC fail-closed (M11), allowlist MIME (M2), mot de passe 2FA (M9), bcrypt > 72 octets (M4), invite illimitée (M8), `/api/settings` admin-only (M5), webhook SSRF (M1) — **101 tests**.
 
 ## [1.3.1] - 2026-12-24
 

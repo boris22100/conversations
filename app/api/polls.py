@@ -14,6 +14,7 @@ from ..services.common import (
     require_channel_access,
     spawn_task,
 )
+from ..services.common import broadcast_channel_event
 from ..ws import manager
 
 router = APIRouter()
@@ -120,10 +121,7 @@ async def create_poll(
         "poll": poll_obj,
     }
     ws_payload = {"type": "message", "message": message_obj}
-    if ctype == "public":
-        await manager.broadcast_all(ws_payload)
-    else:
-        await manager.send_to_users(members, ws_payload)
+    await broadcast_channel_event(channel_id, ctype, members, ws_payload)
 
     spawn_task(dispatch_outgoing_webhooks(channel_id, cname or "", author, content, msg_id))
     spawn_task(dispatch_web_push(channel_id, ctype, members, user["id"], author, content, cname or ""))
@@ -188,10 +186,7 @@ async def vote_poll(poll_id: int, payload: PollVotePayload, user: dict = Depends
         "message_id": int(poll["message_id"]),
         "poll": poll_obj,
     }
-    if ctype == "public":
-        await manager.broadcast_all(event)
-    else:
-        await manager.send_to_users(members, event)
+    await broadcast_channel_event(int(poll["channel_id"]), ctype, members, event)
     return {"ok": True, "poll": poll_obj}
 
 
@@ -229,8 +224,5 @@ async def close_poll(poll_id: int, user: dict = Depends(get_current_user)):
         "message_id": int(poll["message_id"]),
         "poll": poll_obj,
     }
-    if ctype == "public":
-        await manager.broadcast_all(event)
-    else:
-        await manager.send_to_users(members, event)
+    await broadcast_channel_event(int(poll["channel_id"]), ctype, members, event)
     return {"ok": True, "poll": poll_obj}

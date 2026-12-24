@@ -308,10 +308,14 @@ class MainActivity : ComponentActivity() {
         }
 
         val uri = intent.data ?: return
-        val isCallback = uri.scheme == "conversations" &&
+        // Callback OIDC : scheme custom (repli) ou App Links HTTPS vérifié (recommandé).
+        val isCustomSchemeCallback = uri.scheme == "conversations" &&
             uri.host == "auth" &&
             uri.path?.startsWith("/callback") == true
-        if (!isCallback) return
+        val isAppLinksCallback = uri.scheme == "https" &&
+            uri.host?.isNotEmpty() == true &&
+            uri.path?.startsWith("/auth/callback") == true
+        if (!isCustomSchemeCallback && !isAppLinksCallback) return
         val code = uri.getQueryParameter("code")
         val error = uri.getQueryParameter("error")
         intent.data = null

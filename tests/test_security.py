@@ -101,11 +101,13 @@ def test_outgoing_webhook_all_channels_ignores_private_and_dm():
         me_id = r_login.json()["id"]
 
         # Création d'un webhook sortant global (channel_id = None)
+        # M1 v1.3.2 : l'URL doit être résolvable (example.invalid était refusé par
+        # la nouvelle validation anti-SSRF, qui exige une résolution DNS réelle).
         r_wh = client.post(
             "/api/admin/webhooks/outgoing",
-            json={"name": "GlobalHook", "target_url": "https://example.invalid/hook", "channel_id": None},
+            json={"name": "GlobalHook", "target_url": "https://example.com/hook", "channel_id": None},
         )
-        assert r_wh.status_code == 200
+        assert r_wh.status_code == 200, r_wh.text
 
         # Création d'un canal privé et d'un DM personnel
         priv_id = client.post("/api/channels", json={"name": "secret-ops", "type": "private", "member_ids": []}).json()["id"]
@@ -268,7 +270,7 @@ def test_totp_anti_replay_and_hardened_backup_codes():
         code_now = _hotp(secret, step_now)
 
         # Activation consomme le compteur step_now
-        ver = user_client.post("/api/profile/2fa/verify", json={"code": code_now})
+        ver = user_client.post("/api/profile/2fa/verify", json={"code": code_now, "password": "password123"})
         assert ver.status_code == 200
         backup_codes = ver.json()["backup_codes"]
         assert len(backup_codes) == 8

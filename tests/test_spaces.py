@@ -1,4 +1,5 @@
 import os
+import time
 
 from fastapi.testclient import TestClient
 
@@ -252,3 +253,120 @@ def test_space_last_owner_demotion_guard_and_file_cleanup(monkeypatch, tmp_path)
 
         assert admin_c.delete(f"/api/spaces/{sp_id}").status_code == 200
         assert not os.path.exists(os.path.join(db_mod.UPLOAD_DIR, stored))
+
+
+def test_ws_events_and_presence_scoped_by_space(monkeypatch, tmp_path):
+    """C1 : aucun événement WS (message/typing) ni présence ne fuit entre espaces."""
+
+    monkeypatch.setattr(db_mod, "DB_PATH", str(tmp_path / "ws_scope.db"))
+    monkeypatch.setattr(db_mod, "UPLOAD_DIR", str(tmp_path / "ws_up"))
+    monkeypatch.setattr(db_mod, "AVATAR_DIR", str(tmp_path / "ws_av"))
+    common_mod._RATE_BUCKETS.clear()
+
+    with TestClient(app) as admin_c, TestClient(app) as alice_c, TestClient(app) as bob_c:
+        assert admin_c.post("/api/auth/register", json={"username": "root_ws", "password": "password123"}).status_code == 200
+        sp2 = admin_c.post("/api/spaces", json={"name": "Espace WS"}).json()
+        sp2_id = sp2["id"]
+        inv1 = admin_c.post("/api/invites", json={"space_id": 1, "max_uses": 5, "expires_hours": 24}).json()["code"]
+        inv2 = admin_c.post("/api/invites", json={"space_id": sp2_id, "max_uses": 5, "expires_hours": 24}).json()["code"]
+        assert alice_c.post("/api/auth/register", json={"username": "alice_ws", "password": "password123", "invite_code": inv1}).status_code == 200
+        assert bob_c.post("/api/auth/register", json={"username": "bob_ws", "password": "password123", "invite_code": inv2}).status_code == 200
+        alice_id = alice_c.get("/api/auth/me").json()["id"]
+        bob_id = bob_c.get("/api/auth/me").json()["id"]
+
+        ch1 = admin_c.get("/api/channels?space_id=1").json()[0]["id"]
+        ch2 = admin_c.get(f"/api/channels?space_id={sp2_id}").json()[0]["id"]
+
+        with admin_c.websocket_connect("/ws") as ws_admin, \
+             alice_c.websocket_connect("/ws") as ws_alice, \
+             bob_c.websocket_connect("/ws") as ws_bob:
+            time.sleep(1.6)  # laisse passer la diffusion de présence (debounce 1,2 s)
+
+            # 1. Message WS dans un canal public de l'espace 2
+            ws_admin.send_json({"type": "message", "channel_id": ch2, "content": "SECRET_ESPACE_2"})
+            while True:
+                ev = ws_admin.receive_json()
+                if ev.get("type") == "message" and ev["message"]["channel_id"] == ch2:
+                    break
+
+            # Bob (membre espace 2) le reçoit
+            got_bob = False
+            for _ in range(30):
+                ev = ws_bob.receive_json()
+                if ev.get("type") == "message" and ev["message"]["channel_id"] == ch2:
+                    got_bob = True
+                    break
+            assert got_bob
+
+            # 2. Message dans un canal public de l'espace 1 : Alice le reçoit,
+            #    et on vérifie qu'elle n'a JAMAIS reçu d'événement du canal espace 2.
+            ws_admin.send_json({"type": "message", "channel_id": ch1, "content": "OK_ESPACE_1"})
+            while True:
+                ev = ws_admin.receive_json()
+                if ev.get("type") == "message" and ev["message"]["channel_id"] == ch1:
+                    break
+            seen_message_events = []
+            got_alice = False
+            for _ in range(60):
+                ev = ws_alice.receive_json()
+                if ev.get("type") == "message":
+                    seen_message_events.append(ev["message"]["channel_id"])
+                    if ev["message"]["channel_id"] == ch1 and ev["message"]["content"] == "OK_ESPACE_1":
+                        got_alice = True
+                        break
+            assert got_alice
+            assert ch2 not in seen_message_events, "Fuite inter-espaces : Alice a reçu un événement de l'espace 2"
+
+            # 3. Présence cloisonnée : on déclenche une mise à jour (admin passe en busy)
+            admin_id = admin_c.get("/api/auth/me").json()["id"]
+            assert admin_c.patch("/api/profile", json={"status": "busy"}).status_code == 200
+            for _ in range(60):
+                ev = ws_alice.receive_json()
+                if ev.get("type") == "presence":
+                    statuses = ev.get("statuses", {})
+                    assert str(bob_id) not in statuses, "Fuite de présence inter-espaces"
+                    if statuses.get(str(admin_id)) == "busy":
+                        break
+
+
+def test_web_push_dispatch_scoped_by_space(monkeypatch, tmp_path):
+    """C2 : les Web Push d'un canal public ne partent que vers les membres de l'espace."""
+    import asyncio
+
+    from app import push as push_mod
+
+    monkeypatch.setattr(db_mod, "DB_PATH", str(tmp_path / "wp_scope.db"))
+    monkeypatch.setattr(db_mod, "UPLOAD_DIR", str(tmp_path / "wp_up"))
+    monkeypatch.setattr(db_mod, "AVATAR_DIR", str(tmp_path / "wp_av"))
+    common_mod._RATE_BUCKETS.clear()
+
+    with TestClient(app) as admin_c, TestClient(app) as alice_c, TestClient(app) as bob_c:
+        assert admin_c.post("/api/auth/register", json={"username": "root_wp", "password": "password123"}).status_code == 200
+        sp2 = admin_c.post("/api/spaces", json={"name": "Espace Push"}).json()
+        inv1 = admin_c.post("/api/invites", json={"space_id": 1, "max_uses": 5, "expires_hours": 24}).json()["code"]
+        inv2 = admin_c.post("/api/invites", json={"space_id": sp2["id"], "max_uses": 5, "expires_hours": 24}).json()["code"]
+        assert alice_c.post("/api/auth/register", json={"username": "alice_wp", "password": "password123", "invite_code": inv1}).status_code == 200
+        assert bob_c.post("/api/auth/register", json={"username": "bob_wp", "password": "password123", "invite_code": inv2}).status_code == 200
+
+        # Alice (espace 1) et Bob (espace 2) abonnés en Web Push
+        assert alice_c.post("/api/push/subscribe", json={
+            "endpoint": "https://fcm.googleapis.com/fcm/send/alice-wp",
+            "p256dh": "k1", "auth": "a1",
+        }).status_code == 200
+        assert bob_c.post("/api/push/subscribe", json={
+            "endpoint": "https://fcm.googleapis.com/fcm/send/bob-wp",
+            "p256dh": "k2", "auth": "a2",
+        }).status_code == 200
+
+        sent: list[str] = []
+
+        def fake_send(sub_info, payload_str, priv_path):
+            sent.append(sub_info["endpoint"])
+            return True
+
+        monkeypatch.setattr(push_mod, "_send_single_push", fake_send)
+
+        admin_id = admin_c.get("/api/auth/me").json()["id"]
+        ch2 = admin_c.get(f"/api/channels?space_id={sp2['id']}").json()[0]["id"]
+        asyncio.run(push_mod.dispatch_web_push(ch2, "public", [], admin_id, "root_wp", "notif espace 2", "général"))
+        assert sent == ["https://fcm.googleapis.com/fcm/send/bob-wp"], f"Fuite push inter-espaces : {sent}"

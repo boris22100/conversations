@@ -332,6 +332,11 @@ async def update_space_member_role(
         raise HTTPException(400, "Rôle invalide.")
     db = await db_mod.get_db()
     try:
+        if payload.role == "owner":
+            # Seul un owner de l'espace (ou un admin global) peut nommer un owner.
+            actor_role = await get_space_role(db, access["user"]["id"], space_id)
+            if access["user"]["role"] != "admin" and actor_role != "owner":
+                raise HTTPException(403, "Seul un propriétaire de l'espace peut nommer un autre propriétaire.")
         role = await get_space_role(db, target_user_id, space_id)
         if not role:
             raise HTTPException(404, "Membre introuvable dans cet espace.")
@@ -405,7 +410,7 @@ async def join_space_by_invite(code: str, user: dict = Depends(get_current_user)
         inv = await cur.fetchone()
         if not inv:
             raise HTTPException(404, "Code d'invitation invalide.")
-        if inv["uses"] >= inv["max_uses"]:
+        if inv["max_uses"] > 0 and inv["uses"] >= inv["max_uses"]:
             raise HTTPException(403, "Cette invitation a atteint sa limite d'utilisation.")
         if inv["expires_at"] and datetime.now(timezone.utc) > datetime.fromisoformat(inv["expires_at"]):
             raise HTTPException(403, "Cette invitation a expiré.")
@@ -417,7 +422,13 @@ async def join_space_by_invite(code: str, user: dict = Depends(get_current_user)
                 "INSERT OR IGNORE INTO space_members (space_id, user_id, role) VALUES (?, ?, 'member')",
                 (space_id, user["id"]),
             )
-            await db.execute("UPDATE invites SET uses = uses + 1 WHERE code = ?", (inv["code"],))
+            # Incrément atomique : refuse si la limite vient d'être atteinte en concurrence.
+            up_cur = await db.execute(
+                "UPDATE invites SET uses = uses + 1 WHERE code = ? AND (max_uses = 0 OR uses < max_uses)",
+                (inv["code"],),
+            )
+            if up_cur.rowcount == 0:
+                raise HTTPException(403, "Cette invitation a atteint sa limite d'utilisation.")
             await log_audit_event(db, user["id"], user["username"], "space.joined", "space", space_id, f"invite={inv['code']}")
             await db.commit()
 

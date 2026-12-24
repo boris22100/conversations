@@ -15,6 +15,7 @@ from ..services.common import (
     require_admin,
     require_channel_access,
 )
+from ..services.common import broadcast_channel_event
 from ..ws import manager
 
 router = APIRouter()
@@ -301,10 +302,7 @@ async def start_jitsi(channel_id: int, access: dict = Depends(require_channel_ac
             "reactions": {},
         },
     }
-    if ctype == "public":
-        await manager.broadcast_all(payload)
-    else:
-        await manager.send_to_users(members, payload)
+    await broadcast_channel_event(channel_id, ctype, members, payload)
     return {"url": room_url}
 
 

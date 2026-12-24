@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from .. import database as db_mod
 from ..push import extract_mentions
 from ..services.common import (
+    validate_outgoing_webhook_url,
     MAX_AVATAR_BYTES,
     _process_avatar_bytes,
     _remove_avatar_file,
@@ -18,6 +19,7 @@ from ..services.common import (
     log_audit_event,
     require_admin,
 )
+from ..services.common import broadcast_channel_event
 from ..ws import manager
 
 router = APIRouter()
@@ -284,10 +286,7 @@ async def trigger_incoming_webhook(token: str, request: Request):
         "type": "message",
         "message": {"id": msg_id, "channel_id": hook["channel_id"], "user_id": hook["created_by"], "username": bot_name, "avatar_url": format_avatar_url(hook["avatar"]), "webhook_id": hook["id"], "is_webhook": True, "content": content, "mentions": sorted(extract_mentions(content)), "created_at": created_at, "attachments": [], "reactions": {}},
     }
-    if hook["type"] == "public":
-        await manager.broadcast_all(ws_payload)
-    else:
-        await manager.send_to_users(members, ws_payload)
+    await broadcast_channel_event(int(hook["channel_id"]), hook["type"], members, ws_payload)
     return {"ok": True, "message_id": msg_id}
 
 
@@ -309,6 +308,10 @@ async def create_outgoing_webhook(payload: OutgoingWebhookCreate, user: dict = D
     url = payload.target_url.strip()
     if not name or not re.match(r"^https?://", url):
         raise HTTPException(400, "Nom et URL cible (http/https) requis.")
+    try:
+        await asyncio.to_thread(validate_outgoing_webhook_url, url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     db = await db_mod.get_db()
     try:
         cur = await db.execute(

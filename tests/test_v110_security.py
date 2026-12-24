@@ -368,3 +368,61 @@ def test_placeholder_env_secrets_refused(monkeypatch):
     monkeypatch.setenv("OIDC_CLIENT_SECRET", "votre-secret-oidc")
     with pytest.raises(RuntimeError):
         validate_env_secrets()
+
+
+# ---------------------------------------------------------------------------
+# M11 : liaison OIDC par e-mail stocké et vérifié (colonne users.email)
+# ---------------------------------------------------------------------------
+
+def test_m11_autolink_matches_only_stored_verified_email(monkeypatch, tmp_path):
+    """Fail-closed : seul un e-mail complet stocké et vérifié permet la liaison."""
+    import asyncio
+    import aiosqlite
+
+    from app.api.oidc import _find_autolink_candidate
+
+    tmp_dir = tmp_path / "m11"
+    tmp_dir.mkdir()
+    monkeypatch.setattr(db_mod, "DATA_DIR", str(tmp_dir))
+    monkeypatch.setattr(db_mod, "DB_PATH", str(tmp_dir / "conversations.db"))
+    monkeypatch.setattr(db_mod, "UPLOAD_DIR", str(tmp_dir / "uploads"))
+
+    async def scenario():
+        await db_mod.init_db()
+        db = await db_mod.get_db()
+        try:
+            await db.executemany(
+                "INSERT INTO users (username, password_hash, email, oidc_sub) VALUES (?, ?, ?, ?)",
+                [
+                    ("localadmin", "x", "admin@corp.fr", ""),          # cible valide
+                    ("alreadylinked", "x", "linked@corp.fr", "sub-1"),  # déjà lié
+                    ("noemail", "x", "", ""),                            # sans e-mail
+                    ("amb1", "x", "duo@corp.fr", ""),
+                    ("amb2", "x", "duo@corp.fr", ""),                    # ambiguïté
+                ],
+            )
+            await db.commit()
+
+            # 1. e-mail stocké + non lié -> candidat unique
+            cand = await _find_autolink_candidate(db, "admin@corp.fr")
+            assert cand is not None and cand["username"] == "localadmin"
+
+            # 2. insensible à la casse
+            cand = await _find_autolink_candidate(db, "ADMIN@CORP.FR")
+            assert cand is not None and cand["username"] == "localadmin"
+
+            # 3. compte déjà lié par sub -> jamais re-matché
+            assert await _find_autolink_candidate(db, "linked@corp.fr") is None
+
+            # 4. compte local sans e-mail -> jamais matché (fail-closed)
+            assert await _find_autolink_candidate(db, "noemail@corp.fr") is None
+
+            # 5. e-mail absent de la colonne -> aucun candidat
+            assert await _find_autolink_candidate(db, "inconnu@corp.fr") is None
+
+            # 6. deux comptes avec le même e-mail -> ambiguïté -> aucune liaison
+            assert await _find_autolink_candidate(db, "duo@corp.fr") is None
+        finally:
+            await db.close()
+
+    asyncio.run(scenario())

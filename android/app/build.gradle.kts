@@ -32,6 +32,10 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+        // App Links OIDC (anti-interception du code d'échange) :
+        // domaine de l'instance à définir via -PAPP_LINK_HOST=chat.mondomaine.fr
+        manifestPlaceholders["appLinkHost"] =
+            (project.findProperty("APP_LINK_HOST") as String?) ?: "applinks.conversations.invalid"
     }
 
     signingConfigs {

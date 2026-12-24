@@ -453,6 +453,7 @@ data class TotpSetupResponse(
 @Serializable
 data class TotpVerifyRequest(
     val code: String,
+    val password: String,
 )
 
 @Serializable
