@@ -131,7 +131,13 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK_DST"
           AAB_VERIFY_OUT=$(jarsigner -verify "$AAB_DST" 2>&1)
           echo "$AAB_VERIFY_OUT"
-          echo "$AAB_VERIFY_OUT" | grep -q "jar verified."
+          # NB: pas de `echo | grep -q` ici : grep -q ferme le tube des la ligne
+          # "jar verified." trouvee, echo recoit SIGPIPE sur les grosses sorties
+          # (AAB avec beaucoup d'entrees) et, avec pipefail, le step echoue a tort.
+          case "$AAB_VERIFY_OUT" in
+            *"jar verified."*) : ;;
+            *) echo "jarsigner -verify a echoue (signature invalide)" >&2; exit 1 ;;
+          esac
 
           (cd "$OUT_DIR" && sha256sum "conversations-v${VER}.apk" "conversations-v${VER}.aab" > "conversations-v${VER}-android.sha256")
           cat "${OUT_DIR}/conversations-v${VER}-android.sha256"
