@@ -2,6 +2,24 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.4.0] - 2026-12-24
+
+### Fiabilité de la livraison temps réel (Phase A — aucune nouvelle feature visible)
+- **Backpressure WebSocket (A3)** : file d'envoi **bornée à 256 messages par connexion** avec tâche d'écriture dédiée — les broadcasts ne bloquent plus jamais sur un socket lent, et un client trop lent est déconnecté (code 1013) au lieu de saturer la mémoire du processus. Une rafale dans un même pas de boucle event-loop bénéficie d'un drain de grâce avant toute déconnexion.
+- **Arrêt gracieux (A4)** : au `SIGTERM` (`docker stop`), le serveur annonce `server_shutdown` à tous les clients WebSocket (bascule immédiate en reconnexion à couper), vide les files d'envoi et ferme proprement (code 1001) — plus aucune déconnexion brutale lors des mises à jour.
+- **Curseur `/api/sync` consolidé (A1)** : tests de régression sur le bootstrap `after_id=0` (récupération du `latest_id` sans message) et le rattrapage par curseur, socle de livraison existant.
+- **Test de charge reproductible (A5)** : `tools/loadtest/ws_load.js` (k6) — N utilisateurs virtuels, trafic réaliste (typing + messages + ping), objectifs en seuils : **0 message perdu** et **p95 latence d'écho < 250 ms**.
+
+### Observabilité (Phase B)
+- **Métriques enrichies (B6)** : nouvelle série `conversations_db_schema_version` (PRAGMA user_version), histogramme HTTP (bornes 50 ms → 10 s + `+Inf`) en complément du summary, et compteurs applicatifs : `conversations_ws_messages_sent_total`, `conversations_ws_slow_client_disconnects_total`, `conversations_ws_dead_connection_cleanups_total`, `conversations_rate_limit_hits_total` (refus 429), `conversations_uploads_rejected_signature_total`.
+- **Corrélation de logs (B7)** : middleware `X-Request-ID` — identifiant entrant réutilisé s'il est sûr (`[A-Za-z0-9_-]{8,64}`), sinon généré (16 hex) ; renvoyé au client et injecté dans **tous** les enregistrements de log applicatifs (accessible via `%(request_id)s` dans tout format de log).
+
+### Sécurité (Phase C)
+- **Signature binaire des uploads (C12)** : les octets des pièces jointes sont vérifiés contre des signatures connues (PNG/JPEG/GIF/WebP, PDF, ZIP/7z/RAR/tar, OLE2, MP4/WebM/OGG/WAV/MP3, texte UTF-8 sans NUL) — un contenu qui ne correspond pas au MIME déclaré (contrôlé par le client) est refusé (400), compteur dédié.
+
+### Tests
+- +9 régressions (`tests/test_v140_reliability.py`) : client lent déconnecté / client rapide sans perte (A3), arrêt gracieux (A4), X-Request-ID (B7), séries de métriques + compteur rate-limit (B6), signatures rejetées/acceptées (C12), curseur sync (A1).
+
 ## [1.3.2] - 2026-12-24
 
 ### Sécurité critique (cloisonnement inter-espaces)

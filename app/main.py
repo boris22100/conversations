@@ -1,8 +1,12 @@
 import asyncio
+import logging
 import os
-from contextlib import asynccontextmanager
-from urllib.parse import urlparse
+import re
 import time
+import uuid
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -17,6 +21,28 @@ from .push import ensure_vapid_keys
 from .services.common import _RATE_BUCKETS, run_retention_and_maintenance  # noqa: F401
 from .services.metrics import record_http_request
 from .version import APP_VERSION
+
+# B7 : identifiant de corrélation par requête, propagé dans les logs applicatifs.
+# Toute ligne de log peut inclure %(request_id)s ; le middleware renvoie aussi
+# l'identifiant au client via l'en-tête X-Request-ID.
+_REQUEST_ID_CTX: ContextVar[str] = ContextVar("request_id", default="-")
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def get_request_id() -> str:
+    return _REQUEST_ID_CTX.get()
+
+
+_base_log_record_factory = logging.getLogRecordFactory()
+
+
+def _request_id_log_record_factory(*args, **kwargs):
+    record = _base_log_record_factory(*args, **kwargs)
+    record.request_id = _REQUEST_ID_CTX.get()
+    return record
+
+
+logging.setLogRecordFactory(_request_id_log_record_factory)
 
 
 async def _periodic_maintenance_loop():
@@ -52,6 +78,14 @@ async def lifespan(_: FastAPI):
             await maint_task
         except asyncio.CancelledError:
             pass
+        # A4 : fermeture gracieuse — annonce l'arrêt aux clients WebSocket,
+        # vide les files d'envoi bornées et ferme les sockets (code 1001).
+        try:
+            from .ws import manager
+
+            await asyncio.wait_for(manager.shutdown(), timeout=10.0)
+        except Exception:
+            pass
 
 
 app = FastAPI(title="Conversations", version=APP_VERSION, lifespan=lifespan)
@@ -82,6 +116,22 @@ def _allowed_request_hosts(request: Request) -> set[str]:
     if not hosts:
         hosts.add(request.url.netloc.lower())
     return hosts
+
+
+@app.middleware("http")
+async def request_id_middleware(request: Request, call_next):
+    """B7 : X-Request-ID entrant réutilisé s'il est sûr, sinon généré ;
+    renvoyé en réponse et injecté dans tous les enregistrements de log."""
+    rid = (request.headers.get("x-request-id") or "").strip()
+    if not _REQUEST_ID_RE.fullmatch(rid):
+        rid = uuid.uuid4().hex[:16]
+    token = _REQUEST_ID_CTX.set(rid)
+    try:
+        response = await call_next(request)
+    finally:
+        _REQUEST_ID_CTX.reset(token)
+    response.headers["X-Request-ID"] = rid
+    return response
 
 
 @app.middleware("http")

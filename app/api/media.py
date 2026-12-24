@@ -83,6 +83,68 @@ _BLOCKED_UPLOAD_MIMES = {
     "application/x-httpd-php", "application/x-sh", "application/ecmascript",
 }
 
+# C12 : signatures binaires attendues par MIME déclaré. Un fichier dont les
+# octets ne correspondent pas au Content-Type du client est refusé (fail-closed)
+# — le Content-Type seul est contrôlé par l'expéditeur.
+_MAGIC_SIGNATURES: dict[str, tuple[bytes, ...]] = {
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/gif": (b"GIF87a", b"GIF89a"),
+    "image/webp": (b"RIFF",),  # + "WEBP" à l'offset 8
+    "image/bmp": (b"BM",),
+    "application/pdf": (b"%PDF-",),
+    "application/zip": (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"),
+    # docx/xlsx/pptx/odt/ods/odp sont des conteneurs ZIP
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": (b"PK\x03\x04",),
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": (b"PK\x03\x04",),
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": (b"PK\x03\x04",),
+    "application/vnd.oasis.opendocument.text": (b"PK\x03\x04",),
+    "application/vnd.oasis.opendocument.spreadsheet": (b"PK\x03\x04",),
+    "application/vnd.oasis.opendocument.presentation": (b"PK\x03\x04",),
+    "application/x-7z-compressed": (b"7z\xbc\xaf\x27\x1c",),
+    "application/vnd.rar": (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01"),
+    "application/x-rar-compressed": (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01"),
+    "application/x-tar": (b"ustar",),  # à l'offset 257 (contrôle dédié)
+    "application/msword": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",),  # OLE2
+    "audio/mpeg": (b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"),
+    "audio/ogg": (b"OggS",),
+    "audio/wav": (b"RIFF",),  # + "WAVE" à l'offset 8
+    "audio/x-wav": (b"RIFF",),
+    "audio/webm": (b"\x1a\x45\xdf\xa3",),
+    "video/webm": (b"\x1a\x45\xdf\xa3",),
+    "video/mp4": (b"ftyp",),  # à l'offset 4 (contrôle dédié)
+    "audio/mp4": (b"ftyp",),
+}
+_TEXTUAL_UPLOAD_MIMES = {"text/plain", "text/csv", "text/markdown", "application/json"}
+
+
+def _content_matches_signature(data: bytes, mime: str) -> bool:
+    """C12 : vérifie que les octets correspondent au MIME déclaré (fail-closed).
+
+    Les types textuels doivent se décoder en UTF-8 sans octet NUL ; les autres
+    doivent présenter la signature binaire attendue. Une signature inconnue
+    pour un MIME autorisé est refusée.
+    """
+    head = data[:8192]
+    if mime in _TEXTUAL_UPLOAD_MIMES:
+        try:
+            head.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+        return b"\x00" not in head
+    sigs = _MAGIC_SIGNATURES.get(mime)
+    if not sigs:
+        return False
+    if mime == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if mime in ("audio/wav", "audio/x-wav"):
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE"
+    if mime == "application/x-tar":
+        return len(data) >= 262 and data[257:262] == b"ustar"
+    if mime in ("video/mp4", "audio/mp4"):
+        return len(data) >= 8 and data[4:8] == b"ftyp"
+    return any(head.startswith(sig) for sig in sigs)
+
 
 def _is_known_push_endpoint(endpoint: str) -> bool:
     try:
@@ -224,6 +286,16 @@ async def upload_file(
         upload_mime.startswith(_ALLOWED_UPLOAD_MIME_PREFIXES) or upload_mime in _ALLOWED_UPLOAD_MIMES
     ):
         raise HTTPException(400, "Type de fichier non autorisé.")
+    # C12 : les octets doivent correspondre au MIME déclaré (anti-usurpation du
+    # Content-Type, qui est contrôlé par le client).
+    if not _content_matches_signature(data, upload_mime):
+        try:
+            from ..services.metrics import incr_metric
+
+            incr_metric("uploads_rejected_signature_total")
+        except Exception:
+            pass
+        raise HTTPException(400, "Contenu du fichier incompatible avec le type déclaré.")
 
     orig_name = os.path.basename(file.filename or ("vocal.webm" if is_voice else "fichier"))
     ext = os.path.splitext(orig_name)[1][:10]
