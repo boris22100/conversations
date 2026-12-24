@@ -1,6 +1,6 @@
 # Dépendances d'exécution — versions figées (reproductibilité des builds Docker).
 # Mise à jour : bump la version, lance la suite de tests et `pip-audit`, puis commit.
-fastapi==0.168.2
+fastapi==0.168.4
 starlette==1.10.0
 uvicorn[standard]==0.58.0
 aiosqlite==0.22.1
