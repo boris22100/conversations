@@ -82,6 +82,9 @@ fun ProfileSettingsDialog(
     onDisableTotp: (String) -> Unit,
     screenSecurityEnabled: Boolean = false,
     onToggleScreenSecurity: (Boolean) -> Unit = {},
+    biometricLockEnabled: Boolean = false,
+    biometricAvailable: Boolean = false,
+    onToggleBiometricLock: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val p = ConversationsTheme.palette
@@ -473,6 +476,37 @@ fun ProfileSettingsDialog(
                     Switch(
                         checked = screenSecurityEnabled,
                         onCheckedChange = onToggleScreenSecurity,
+                    )
+                }
+
+                // A5 : verrouillage biométrique / verrou d'écran de l'appareil
+                HorizontalDivider(color = p.border)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.bgInput)
+                        .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Verrouillage de l'application", style = MaterialTheme.typography.titleSmall, color = p.textMain)
+                        Text(
+                            if (biometricAvailable) {
+                                "Demande une authentification (empreinte/visage/code de l'appareil) à chaque retour sur l'app."
+                            } else {
+                                "Indisponible : aucun verrou biométrique ou code d'écran configuré sur cet appareil."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = p.textMuted,
+                        )
+                    }
+                    Switch(
+                        checked = biometricLockEnabled,
+                        onCheckedChange = onToggleBiometricLock,
+                        enabled = biometricAvailable,
                     )
                 }
             }

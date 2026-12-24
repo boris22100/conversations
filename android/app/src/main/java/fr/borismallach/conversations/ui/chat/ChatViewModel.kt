@@ -30,6 +30,7 @@ import kotlinx.serialization.json.put
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.io.File
 import java.util.UUID
 
 enum class WsConnectionState {
@@ -262,6 +263,15 @@ class ChatViewModel(
 
     suspend fun downloadAttachmentBytes(attachmentId: Int): ByteArray =
         apiClient.downloadBytes("/api/files/$attachmentId")
+
+    /**
+     * A1 : téléchargement en streaming (pièces jointes) — le corps est écrit
+     * directement dans le fichier cible avec un plafond de taille.
+     */
+    fun attachmentFileDownloader(): suspend (attachmentId: Int, target: File, maxBytes: Long) -> Long =
+        { attachmentId, target, maxBytes ->
+            apiClient.downloadToFile("/api/files/$attachmentId", target, maxBytes)
+        }
 
     fun clearError() {
         _uiState.update { it.copy(errorBanner = null) }

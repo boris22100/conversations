@@ -2,12 +2,14 @@ package fr.borismallach.conversations.data.network
 
 import android.content.Context
 import coil.ImageLoader
+import fr.borismallach.conversations.BuildConfig
 import fr.borismallach.conversations.data.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.ConnectionSpec
+import okhttp3.CertificatePinner
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -18,7 +20,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -38,11 +43,21 @@ class ConversationsApiClient(
         encodeDefaults = true
     }
 
+    /**
+     * A6 : épinglage de certificat optionnel (build dédié à une instance).
+     * `CONVERSATIONS_PIN_SPKI` (Gradle) contient des hachages SPKI SHA-256
+     * séparés par `|` (format OkHttp `sha256/...`). Les épingles s'appliquent à
+     * l'hôte du serveur configuré au démarrage — prévu pour les déploiements
+     * mono-instance avec autorité de certification privée.
+     */
+    private val certificatePinner: CertificatePinner? = buildCertificatePinner(baseUrlProvider)
+
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
+        .apply { certificatePinner?.let { certificatePinner(it) } }
         .connectionSpecs(
             if (allowCleartextForTests) {
                 listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.CLEARTEXT)
@@ -182,6 +197,68 @@ class ConversationsApiClient(
         kind: String = "all",
         limit: Int = 60,
     ): List<ChannelMediaDto> = get("/api/channels/$channelId/media?kind=$kind&limit=$limit")
+
+    /**
+     * A1 : télécharge `path` en streaming vers `target` sans charger le corps en
+     * mémoire (écriture atomique via un fichier `.part`). Lève une erreur si le
+     * corps dépasse `maxBytes`. Retourne le nombre d'octets écrits.
+     */
+    suspend fun downloadToFile(
+        path: String,
+        target: File,
+        maxBytes: Long,
+    ): Long = withContext(Dispatchers.IO) {
+        val parent = target.parentFile ?: error("Dossier de destination invalide.")
+        parent.mkdirs()
+        val tmp = File(parent, "${target.name}.part")
+        try {
+            val written = FileOutputStream(tmp).use { out ->
+                downloadToStream(path, out, maxBytes)
+            }
+            if (written == 0L) error("Pièce jointe vide.")
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            written
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
+        }
+    }
+
+    private suspend fun downloadToStream(
+        path: String,
+        output: OutputStream,
+        maxBytes: Long,
+    ): Long = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(resolveUrl(path)).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val raw = resp.body?.string().orEmpty()
+                val detail = runCatching { json.decodeFromString<ApiErrorResponse>(raw).detail }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Erreur HTTP ${resp.code}"
+                throw ApiException(resp.code, detail)
+            }
+            val input = resp.body?.byteStream() ?: error("Réponse vide.")
+            var total = 0L
+            val buf = ByteArray(64 * 1024)
+            input.use { stream ->
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n == -1) break
+                    total += n
+                    if (total > maxBytes) {
+                        error("Pièce jointe trop volumineuse (max ${maxBytes / (1024 * 1024)} Mo).")
+                    }
+                    output.write(buf, 0, n)
+                }
+            }
+            total
+        }
+    }
 
     suspend fun downloadBytes(path: String): ByteArray = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(resolveUrl(path)).get().build()
@@ -337,6 +414,20 @@ class ConversationsApiClient(
     companion object {
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
+        /** A6 : construit le CertificatePinner si des épingles SPKI sont définies à la construction. */
+        private fun buildCertificatePinner(baseUrlProvider: () -> String): CertificatePinner? {
+            val pins = BuildConfig.PINNED_SPKI_SHA256.split("|")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            if (pins.isEmpty()) return null
+            val base = normalizeBaseUrl(baseUrlProvider(), allowHttp = false)
+            val host = base.toHttpUrlOrNull()?.host
+                ?: error("Épinglage de certificat activé : l'URL du serveur doit être connue au démarrage.")
+            return CertificatePinner.Builder().apply {
+                pins.forEach { add(host, it) }
+            }.build()
+        }
+
         fun normalizeBaseUrl(raw: String, allowHttp: Boolean = false): String {
             val trimmed = raw.trim().trimEnd('/')
             require(trimmed.isNotEmpty()) { "Adresse du serveur requise." }
@@ -345,11 +436,8 @@ class ConversationsApiClient(
             } else {
                 "https://$trimmed"
             }
-            val parsed = withScheme.toHttpUrlOrNull()
-                ?: throw IllegalArgumentException("Adresse du serveur invalide.")
-            if (!allowHttp && parsed.scheme != "https") {
-                throw IllegalArgumentException("HTTPS requis pour se connecter au serveur.")
-            }
+            val parsed = requireNotNull(withScheme.toHttpUrlOrNull()) { "Adresse du serveur invalide." }
+            require(allowHttp || parsed.scheme == "https") { "HTTPS requis pour se connecter au serveur." }
             return parsed.toString().trimEnd('/')
         }
     }

@@ -23,7 +23,7 @@ private const val JPEG_QUALITY = 85
 
 fun sanitizeAttachmentFilename(raw: String, fallback: String = "fichier"): String {
     val cleaned = raw
-        .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_")
+        .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]"), "_")
         .trim()
         .trim('.')
     return if (cleaned.isEmpty() || cleaned.all { it == '_' || it == '.' }) fallback else cleaned.take(120)
@@ -123,22 +123,29 @@ private val SAFE_VIEW_MIME_EXACT = setOf(
 fun isSafeToView(mime: String): Boolean {
     val clean = mime.trim().lowercase().substringBefore(';').trim()
     if (clean.isBlank() || clean == "*/*") return false
+    // Le SVG est actif (scripts intégrés) : explicitement exclu malgré le préfixe image/.
+    if (clean == "image/svg+xml") return false
     return clean in SAFE_VIEW_MIME_EXACT || SAFE_VIEW_MIME_PREFIXES.any { clean.startsWith(it) }
 }
+
+/**
+ * A1 : plafond de téléchargement des pièces jointes — le corps est copié en
+ * streaming vers le fichier de cache, jamais chargé intégralement en mémoire.
+ */
+const val MAX_DOWNLOAD_BYTES: Long = 100L * 1024L * 1024L
 
 suspend fun downloadAndOpenAttachment(
     context: Context,
     attachment: AttachmentDto,
-    downloadBytes: suspend (Int) -> ByteArray,
+    downloadTo: suspend (attachmentId: Int, target: File, maxBytes: Long) -> Long,
 ): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
         val dir = File(context.cacheDir, "shared_attachments").apply { mkdirs() }
         val safeName = sanitizeAttachmentFilename(attachment.filename, "piece_jointe_${attachment.id}")
         val target = File(dir, "${attachment.id}_$safeName")
         if (!target.isFile || target.length() == 0L) {
-            val bytes = downloadBytes(attachment.id)
-            if (bytes.isEmpty()) error("Pièce jointe vide.")
-            target.writeBytes(bytes)
+            val written = downloadTo(attachment.id, target, MAX_DOWNLOAD_BYTES)
+            if (written <= 0L) error("Pièce jointe vide.")
         }
 
         val contentUri = FileProvider.getUriForFile(

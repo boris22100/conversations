@@ -2,6 +2,20 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.5.1] - 2026-12-24
+
+### Android — durcissement & fiabilité (aucun changement serveur)
+
+- **Téléchargements en streaming (A1)** : les pièces jointes sont copiées par blocs de 64 Ko vers le fichier de cache (écriture atomique via `.part` + renommage), avec plafond de 100 Mo — plus jamais un corps HTTP complet en mémoire (risque OOM supprimé). Notes vocales et images (bornées par le quota d'upload serveur) restent sur le chemin en mémoire.
+- **Verrouillage biométrique optionnel (A5)** : réglage dans le profil — demande une authentification (empreinte/visage/code de l'appareil) à chaque retour sur l'app, `FLAG_SECURE` forcé tant que l'app est verrouillée, re-verrouillage à chaque mise en arrière-plan. Interrupteur désactivé si aucun verrou n'est configuré sur l'appareil.
+- **Clé Keystore en StrongBox (A4)** sur les appareils compatibles (enclave matérielle dédiée), repli silencieux sinon.
+- **Épinglage de certificat optionnel (A6)** : à la construction (`-PCONVERSATIONS_PIN_SPKI="sha256/..."`), épingles SPKI OkHttp appliquées à l'hôte de l'instance — pour les déploiements mono-instance avec CA privée ; désactivé par défaut.
+- **Analyse statique en CI (A3)** : Android Lint (`lintDebug`) et detekt rejoignent le job Android.
+- **Catalogue de versions (A7)** : `gradle/libs.versions.toml` centralise dépendances et plugins.
+- **Predictive back (A8)** : `enableOnBackInvokedCallback` activé (préparation Android 15+).
+- **Tests (A2)** : 32 → **44 tests JVM** — streaming (écriture, abort sur dépassement, nettoyage `.part`, mapping 404), matrice MIME d'ouverture (types actifs refusés), sanitisation des noms de fichiers (contrôle, troncature).
+- Android : `versionCode` 10400 → **10501**.
+
 ## [1.5.0] - 2026-12-24
 
 ### Refactorisation (aucun changement fonctionnel, aucun changement d'URL)

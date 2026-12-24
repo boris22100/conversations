@@ -53,6 +53,7 @@ data class AuthUiState(
     val infoMessage: String? = null,
     val offlineBootstrap: Boolean = false,
     val screenSecurityEnabled: Boolean = false,
+    val biometricLockEnabled: Boolean = false,
 )
 
 class AuthViewModel(
@@ -80,6 +81,7 @@ class AuthViewModel(
         AuthUiState(
             darkTheme = storage.darkTheme,
             screenSecurityEnabled = storage.screenSecurityEnabled,
+            biometricLockEnabled = storage.biometricLockEnabled,
             serverInput = storage.serverUrl,
             activeServerUrl = storage.serverUrl,
             savedServers = storage.getSavedServers(),
@@ -587,6 +589,12 @@ class AuthViewModel(
     fun setScreenSecurity(enabled: Boolean) {
         storage.screenSecurityEnabled = enabled
         _uiState.update { it.copy(screenSecurityEnabled = enabled) }
+    }
+
+    /** A5 : verrouillage local biométrique/verrou d'écran (réglage utilisateur). */
+    fun setBiometricLock(enabled: Boolean) {
+        storage.biometricLockEnabled = enabled
+        _uiState.update { it.copy(biometricLockEnabled = enabled) }
     }
 
     fun logout(): Job = viewModelScope.launch {

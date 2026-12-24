@@ -59,12 +59,12 @@ jobs:
           echo "code=${CODE}" >> "$GITHUB_OUTPUT"
           echo "is_tag=$([[ "${GITHUB_REF:-}" == refs/tags/v* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      - name: Run JVM unit tests & Debug APK
+      - name: Run JVM unit tests, detekt, Android Lint & Debug APK
         run: |
           ./gradlew --no-daemon --console=plain \
             -PCONVERSATIONS_VERSION_NAME="${{ steps.ver.outputs.name }}" \
             -PCONVERSATIONS_VERSION_CODE="${{ steps.ver.outputs.code }}" \
-            testDebugUnitTest assembleDebug
+            testDebugUnitTest detekt lintDebug assembleDebug
 
       - name: Upload Debug APK artifact
         if: steps.ver.outputs.is_tag != 'true'
