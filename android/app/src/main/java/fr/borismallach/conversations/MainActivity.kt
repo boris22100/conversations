@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,11 +16,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import fr.borismallach.conversations.data.network.NetworkMonitor
 import fr.borismallach.conversations.data.storage.SecureTokenStore
 import fr.borismallach.conversations.push.NotificationHelper
 import fr.borismallach.conversations.push.UnifiedPushManager
+import fr.borismallach.conversations.sync.OutboxWorkScheduler
 import fr.borismallach.conversations.ui.auth.AppRoute
 import fr.borismallach.conversations.ui.auth.AuthCredentialsScreen
 import fr.borismallach.conversations.ui.auth.AuthViewModel
@@ -125,8 +131,34 @@ class MainActivity : ComponentActivity() {
                                     onSessionExpired = { authViewModel.logout() },
                                     onTokenRotated = { newTok -> authViewModel.updateSessionToken(newTok) },
                                     onUserUpdated = { updated -> authViewModel.updateCurrentUser(updated) },
+                                    onScheduleOutboxWork = { OutboxWorkScheduler.enqueue(applicationContext) },
                                 ),
                             )
+
+                            // Cycle de vie global de l'app (ne coupe pas le WS sur rotation d'écran)
+                            DisposableEffect(chatViewModel) {
+                                val processLifecycle = ProcessLifecycleOwner.get().lifecycle
+                                val observer = LifecycleEventObserver { _, event ->
+                                    when (event) {
+                                        Lifecycle.Event.ON_START -> chatViewModel.onAppForeground()
+                                        Lifecycle.Event.ON_STOP -> chatViewModel.onAppBackground()
+                                        else -> Unit
+                                    }
+                                }
+                                processLifecycle.addObserver(observer)
+
+                                val netMonitor = NetworkMonitor(
+                                    context = applicationContext,
+                                    onNetworkBecameAvailable = { chatViewModel.onNetworkAvailable() },
+                                    onConnectivityChanged = { online -> chatViewModel.onConnectivityChanged(online) },
+                                )
+                                netMonitor.start()
+
+                                onDispose {
+                                    processLifecycle.removeObserver(observer)
+                                    netMonitor.stop()
+                                }
+                            }
 
                             LaunchedEffect(uiState.activeServerUrl, currentUser.id) {
                                 UnifiedPushManager.refreshIfConfigured(

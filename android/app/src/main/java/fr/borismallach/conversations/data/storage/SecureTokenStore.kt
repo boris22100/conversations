@@ -38,6 +38,27 @@ class SecureTokenStore(context: Context) : SessionStorage {
         get() = prefs.getString(KEY_OUTBOX_JSON, "[]") ?: "[]"
         set(value) = prefs.edit().putString(KEY_OUTBOX_JSON, value).apply()
 
+    override var cachedUserJson: String
+        get() {
+            val blob = prefs.getString(KEY_CACHED_USER_ENC, null) ?: return ""
+            return try {
+                decrypt(blob)
+            } catch (_: GeneralSecurityException) {
+                prefs.edit().remove(KEY_CACHED_USER_ENC).apply()
+                ""
+            } catch (_: IllegalArgumentException) {
+                prefs.edit().remove(KEY_CACHED_USER_ENC).apply()
+                ""
+            }
+        }
+        set(value) {
+            if (value.isBlank()) {
+                prefs.edit().remove(KEY_CACHED_USER_ENC).apply()
+            } else {
+                prefs.edit().putString(KEY_CACHED_USER_ENC, encrypt(value)).apply()
+            }
+        }
+
     override fun getSavedServers(): List<String> =
         prefs.getStringSet(KEY_SAVED_SERVERS, emptySet())
             .orEmpty()
@@ -61,7 +82,9 @@ class SecureTokenStore(context: Context) : SessionStorage {
         if (serverUrl == cleaned) {
             editor.remove(KEY_SERVER_URL)
             editor.remove(KEY_ACCESS_TOKEN_ENC)
+            editor.remove(KEY_CACHED_USER_ENC)
             editor.remove(KEY_UP_ENDPOINT)
+            editor.remove(KEY_OUTBOX_JSON)
         }
         editor.apply()
     }
@@ -138,6 +161,7 @@ class SecureTokenStore(context: Context) : SessionStorage {
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_SAVED_SERVERS = "saved_servers"
         private const val KEY_ACCESS_TOKEN_ENC = "access_token_enc"
+        private const val KEY_CACHED_USER_ENC = "cached_user_enc"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_UP_ENDPOINT = "up_endpoint"
         private const val KEY_LAST_SPACE_ID = "last_space_id"

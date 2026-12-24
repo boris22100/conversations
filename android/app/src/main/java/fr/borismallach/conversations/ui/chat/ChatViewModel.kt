@@ -84,6 +84,7 @@ data class ChatUiState(
     val spaceMembers: List<SpaceMemberDto> = emptyList(),
     val isSavingSpace: Boolean = false,
     val spaceFeedback: String? = null,
+    val isOnline: Boolean = true,
 ) {
     val currentSpace: SpaceDto? get() = spaces.find { it.id == currentSpaceId } ?: spaces.firstOrNull()
     val currentChannel: ChannelDto? get() = channels.find { it.id == currentChannelId }
@@ -99,6 +100,8 @@ class ChatViewModel(
     private val onSessionExpired: () -> Unit = {},
     private val onTokenRotated: (String) -> Unit = {},
     private val onUserUpdated: (UserProfile) -> Unit = {},
+    private val onScheduleOutboxWork: () -> Unit = {},
+    private val backgroundGraceMs: Long = 15_000L,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -119,6 +122,10 @@ class ChatViewModel(
     private var lastTypingSentMs: Long = 0L
     private var stopped: Boolean = false
     private var started: Boolean = false
+    private var isInForeground: Boolean = true
+    private var wasBackgrounded: Boolean = false
+    private var backgroundDisconnectJob: Job? = null
+    private var isFlushingOutbox: Boolean = false
 
     fun start(): Job = viewModelScope.launch {
         if (started) return@launch
@@ -130,8 +137,113 @@ class ChatViewModel(
         }
     }
 
+    fun onAppBackground() {
+        isInForeground = false
+        wasBackgrounded = true
+        if (_uiState.value.wsState == WsConnectionState.CONNECTED) {
+            sendActivityState(away = true)
+        }
+        backgroundDisconnectJob?.cancel()
+        backgroundDisconnectJob = viewModelScope.launch {
+            delay(backgroundGraceMs)
+            if (!isInForeground && !stopped) {
+                pauseWebSocketForBackground()
+            }
+        }
+    }
+
+    fun onAppForeground() {
+        isInForeground = true
+        backgroundDisconnectJob?.cancel()
+        backgroundDisconnectJob = null
+        reloadOutboxFromStorage()
+        val returningFromBg = wasBackgrounded
+        wasBackgrounded = false
+        if (!started || stopped) return
+
+        reconnectAttempt = 0
+        val needsWorkspace = _uiState.value.spaces.isEmpty()
+        if (needsWorkspace) {
+            viewModelScope.launch {
+                loadWorkspace(selectInitialChannel = true).join()
+                if (autoConnectWs && isInForeground && _uiState.value.wsState == WsConnectionState.DISCONNECTED) {
+                    connectWebSocket()
+                }
+                flushOutbox()
+            }
+            return
+        }
+
+        if (_uiState.value.wsState == WsConnectionState.CONNECTED) {
+            if (returningFromBg) {
+                sendActivityState(away = false)
+                viewModelScope.launch {
+                    syncMissedEvents()
+                    flushOutbox()
+                }
+            }
+        } else if (autoConnectWs && _uiState.value.wsState == WsConnectionState.DISCONNECTED) {
+            connectWebSocket()
+        } else if (returningFromBg) {
+            viewModelScope.launch { flushOutbox() }
+        }
+    }
+
+    fun onConnectivityChanged(online: Boolean) {
+        _uiState.update { it.copy(isOnline = online) }
+    }
+
+    fun onNetworkAvailable() {
+        _uiState.update { it.copy(isOnline = true) }
+        reloadOutboxFromStorage()
+        if (!started || stopped) return
+        reconnectAttempt = 0
+        if (_uiState.value.outbox.isNotEmpty()) {
+            onScheduleOutboxWork()
+        }
+        if (!isInForeground) return
+
+        if (_uiState.value.spaces.isEmpty()) {
+            viewModelScope.launch {
+                loadWorkspace(selectInitialChannel = true).join()
+                if (autoConnectWs && isInForeground && _uiState.value.wsState != WsConnectionState.CONNECTED) {
+                    connectWebSocket()
+                }
+                flushOutbox()
+            }
+            return
+        }
+
+        if (autoConnectWs && _uiState.value.wsState != WsConnectionState.CONNECTED) {
+            connectWebSocket()
+        } else {
+            viewModelScope.launch {
+                syncMissedEvents()
+                flushOutbox()
+            }
+        }
+    }
+
+    private fun pauseWebSocketForBackground() {
+        reconnectJob?.cancel()
+        heartbeatJob?.cancel()
+        webSocket?.close(1000, "background")
+        webSocket = null
+        _uiState.update { it.copy(wsState = WsConnectionState.DISCONNECTED) }
+    }
+
+    private fun sendActivityState(away: Boolean) {
+        sendWsJson(
+            buildJsonObject {
+                put("type", "activity")
+                put("away", away)
+            },
+        )
+    }
+
     fun disconnect() {
         stopped = true
+        backgroundDisconnectJob?.cancel()
         reconnectJob?.cancel()
         heartbeatJob?.cancel()
         webSocket?.close(1000, "logout")
@@ -1065,10 +1177,15 @@ class ChatViewModel(
                 object : WebSocketListener() {
                     override fun onOpen(ws: WebSocket, response: Response) {
                         reconnectAttempt = 0
-                        _uiState.update { it.copy(wsState = WsConnectionState.CONNECTED) }
+                        _uiState.update { it.copy(wsState = WsConnectionState.CONNECTED, isOnline = true) }
+                        sendActivityState(away = !isInForeground)
                         startHeartbeat()
                         viewModelScope.launch {
-                            syncMissedEvents()
+                            if (_uiState.value.spaces.isEmpty()) {
+                                loadWorkspace(selectInitialChannel = true).join()
+                            } else {
+                                syncMissedEvents()
+                            }
                             flushOutbox()
                         }
                     }
@@ -1123,13 +1240,13 @@ class ChatViewModel(
             viewModelScope.launch { onSessionExpired() }
             return
         }
-        if (stopped) return
+        if (stopped || !isInForeground) return
         reconnectJob?.cancel()
         reconnectJob = viewModelScope.launch {
             val backoffMs = (1500L shl reconnectAttempt.coerceAtMost(4)).coerceAtMost(30_000L)
             reconnectAttempt += 1
             delay(backoffMs)
-            if (!stopped) connectWebSocket()
+            if (!stopped && isInForeground) connectWebSocket()
         }
     }
 
@@ -1360,28 +1477,65 @@ class ChatViewModel(
         _uiState.update { it.copy(outbox = items) }
     }
 
-    private fun enqueueOutbox(item: OutboxMessage) {
-        val next = (_uiState.value.outbox + item).takeLast(50)
-        persistOutbox(next)
+    private fun reloadOutboxFromStorage() {
+        val disk = loadOutbox()
+        if (disk != _uiState.value.outbox) {
+            _uiState.update { it.copy(outbox = disk) }
+        }
     }
 
-    internal fun flushOutbox() {
-        val current = _uiState.value.outbox
-        if (current.isEmpty() || _uiState.value.wsState != WsConnectionState.CONNECTED) return
-        val remaining = mutableListOf<OutboxMessage>()
-        var failed = false
-        for (item in current) {
-            if (failed) {
-                remaining.add(item)
-                continue
-            }
-            val ok = sendMessageOverWs(item.channelId, item.content, item.replyToId)
-            if (!ok) {
-                failed = true
-                remaining.add(item)
-            }
+    private fun enqueueOutbox(item: OutboxMessage) {
+        val next = (loadOutbox() + item).takeLast(50)
+        persistOutbox(next)
+        onScheduleOutboxWork()
+    }
+
+    internal suspend fun flushOutbox() {
+        if (isFlushingOutbox) return
+        val current = loadOutbox()
+        if (current != _uiState.value.outbox) {
+            _uiState.update { it.copy(outbox = current) }
         }
-        persistOutbox(remaining)
+        if (current.isEmpty()) return
+
+        isFlushingOutbox = true
+        try {
+            val remaining = current.toMutableList()
+            for (item in current) {
+                try {
+                    val created = apiClient.sendMessageRest(
+                        channelId = item.channelId,
+                        content = item.content,
+                        replyToId = item.replyToId,
+                        clientMsgId = item.id,
+                    )
+                    remaining.removeAll { it.id == item.id }
+                    persistOutbox(remaining.toList())
+                    applyIncomingMessage(created, fromSync = true)
+                } catch (e: ApiException) {
+                    when (e.statusCode) {
+                        401 -> {
+                            onSessionExpired()
+                            break
+                        }
+                        400, 403, 404 -> {
+                            remaining.removeAll { it.id == item.id }
+                            persistOutbox(remaining.toList())
+                            _uiState.update { it.copy(errorBanner = "Message en attente ignoré : ${e.message}") }
+                        }
+                        else -> {
+                            onScheduleOutboxWork()
+                            break
+                        }
+                    }
+                } catch (_: Exception) {
+                    onScheduleOutboxWork()
+                    break
+                }
+            }
+        } finally {
+            isFlushingOutbox = false
+        }
     }
 
     private fun handleApiError(e: Exception) {
@@ -1406,6 +1560,7 @@ class ChatViewModel(
             onSessionExpired: () -> Unit,
             onTokenRotated: (String) -> Unit = {},
             onUserUpdated: (UserProfile) -> Unit = {},
+            onScheduleOutboxWork: () -> Unit = {},
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1417,6 +1572,7 @@ class ChatViewModel(
                     onSessionExpired = onSessionExpired,
                     onTokenRotated = onTokenRotated,
                     onUserUpdated = onUserUpdated,
+                    onScheduleOutboxWork = onScheduleOutboxWork,
                 ) as T
         }
     }

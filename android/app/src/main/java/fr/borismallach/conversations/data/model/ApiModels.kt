@@ -536,3 +536,9 @@ data class UnifiedPushPayload(
     @Serializable(with = FlexibleBooleanSerializer::class)
     val mention: Boolean = false,
 )
+@Serializable
+data class MessageCreateRequest(
+    val content: String,
+    @SerialName("reply_to_id") val replyToId: Int? = null,
+    @SerialName("client_msg_id") val clientMsgId: String? = null,
+)

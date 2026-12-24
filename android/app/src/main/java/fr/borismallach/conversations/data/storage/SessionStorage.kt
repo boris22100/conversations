@@ -7,6 +7,9 @@ interface SessionStorage {
     var lastSpaceId: Int
     var lastChannelId: Int
     var outboxJson: String
+    var cachedUserJson: String
+        get() = ""
+        set(_) {}
 
     fun getSavedServers(): List<String>
     fun rememberServer(url: String)

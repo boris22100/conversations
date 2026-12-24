@@ -28,3 +28,6 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# WorkManager
+-keep class fr.borismallach.conversations.sync.OutboxFlushWorker { *; }

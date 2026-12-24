@@ -409,7 +409,7 @@ fun ChatScreen(
                     }
                 }
 
-                if (state.outbox.isNotEmpty() || state.wsState == WsConnectionState.DISCONNECTED) {
+                if (state.outbox.isNotEmpty() || !state.isOnline || state.wsState == WsConnectionState.DISCONNECTED) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -421,10 +421,13 @@ fun ChatScreen(
                     ) {
                         Icon(AppIcons.Clock, contentDescription = null, tint = p.warning, modifier = Modifier.size(14.dp))
                         Text(
-                            text = if (state.outbox.isNotEmpty()) {
-                                "${state.outbox.size} message${if (state.outbox.size > 1) "s" else ""} en file d'attente hors-ligne"
-                            } else {
-                                "Reconnexion au flux temps réel en cours..."
+                            text = when {
+                                state.outbox.isNotEmpty() ->
+                                    "${state.outbox.size} message${if (state.outbox.size > 1) "s" else ""} en file d'attente (envoi auto dès le retour réseau)"
+                                !state.isOnline ->
+                                    "Mode hors-ligne — reconnexion automatique dès le retour réseau"
+                                else ->
+                                    "Reconnexion au flux temps réel en cours..."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = p.textMuted,

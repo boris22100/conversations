@@ -122,6 +122,16 @@ class ConversationsApiClient(
         return PaginatedResult(items = items, hasMore = hasMore)
     }
 
+    suspend fun sendMessageRest(
+        channelId: Int,
+        content: String,
+        replyToId: Int? = null,
+        clientMsgId: String? = null,
+    ): MessageDto = post(
+        "/api/channels/$channelId/messages",
+        MessageCreateRequest(content = content, replyToId = replyToId, clientMsgId = clientMsgId),
+    )
+
     suspend fun getPinnedMessages(channelId: Int): List<MessageDto> = get("/api/channels/$channelId/pins")
     suspend fun editMessage(messageId: Int, content: String): MessageEditResponse = patch("/api/messages/$messageId", MessageEditRequest(content))
     suspend fun deleteMessage(messageId: Int): OkResponse = delete("/api/messages/$messageId")

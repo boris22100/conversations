@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
 
 enum class AppRoute {
     BOOTING,
@@ -50,6 +51,7 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
+    val offlineBootstrap: Boolean = false,
 )
 
 class AuthViewModel(
@@ -129,6 +131,7 @@ class AuthViewModel(
 
         try {
             val me = apiClient.getMe()
+            persistCachedUser(me)
             val spaces = runCatching { apiClient.getSpaces() }.getOrDefault(emptyList())
             _uiState.update {
                 it.copy(
@@ -136,12 +139,14 @@ class AuthViewModel(
                     currentUser = me,
                     spaces = spaces,
                     isLoading = false,
+                    offlineBootstrap = false,
                     errorMessage = null,
                 )
             }
         } catch (e: ApiException) {
             if (e.statusCode == 401) {
                 storage.clearAccessToken()
+                storage.cachedUserJson = ""
                 currentToken = null
                 val (setupNeeded, oidcOk, oidcName) = probeServerCapabilities(savedUrl)
                 _uiState.update {
@@ -152,7 +157,44 @@ class AuthViewModel(
                         oidcProviderName = oidcName,
                         authTab = if (setupNeeded) AuthTab.REGISTER else AuthTab.LOGIN,
                         isLoading = false,
+                        offlineBootstrap = false,
                         errorMessage = "Ta session a expiré. Reconnecte-toi.",
+                    )
+                }
+            } else {
+                val cached = loadCachedUser()
+                if (cached != null) {
+                    _uiState.update {
+                        it.copy(
+                            route = AppRoute.AUTHENTICATED,
+                            currentUser = cached,
+                            spaces = emptyList(),
+                            isLoading = false,
+                            offlineBootstrap = true,
+                            errorMessage = null,
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            route = AppRoute.AUTH,
+                            isLoading = false,
+                            errorMessage = e.message,
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val cached = loadCachedUser()
+            if (cached != null) {
+                _uiState.update {
+                    it.copy(
+                        route = AppRoute.AUTHENTICATED,
+                        currentUser = cached,
+                        spaces = emptyList(),
+                        isLoading = false,
+                        offlineBootstrap = true,
+                        errorMessage = null,
                     )
                 }
             } else {
@@ -160,17 +202,9 @@ class AuthViewModel(
                     it.copy(
                         route = AppRoute.AUTH,
                         isLoading = false,
-                        errorMessage = e.message,
+                        errorMessage = formatNetworkError(e),
                     )
                 }
-            }
-        } catch (e: Exception) {
-            _uiState.update {
-                it.copy(
-                    route = AppRoute.AUTH,
-                    isLoading = false,
-                    errorMessage = formatNetworkError(e),
-                )
             }
         }
     }
@@ -291,6 +325,8 @@ class AuthViewModel(
         val previousUrl = storage.serverUrl.trim().trimEnd('/')
         if (previousUrl.isNotBlank() && previousUrl != normalized) {
             storage.clearAccessToken()
+            storage.cachedUserJson = ""
+            storage.outboxJson = "[]"
             storage.unifiedPushEndpoint = ""
             currentToken = null
         }
@@ -475,6 +511,7 @@ class AuthViewModel(
         try {
             val exchanged = apiClient.exchangeOidcCode(cleanCode)
             storage.saveAccessToken(exchanged.accessToken)
+            persistCachedUser(exchanged.user)
             currentToken = exchanged.accessToken
             val spaces = runCatching { apiClient.getSpaces() }.getOrDefault(emptyList())
             _uiState.update {
@@ -512,7 +549,18 @@ class AuthViewModel(
     }
 
     fun updateCurrentUser(user: UserProfile) {
+        persistCachedUser(user)
         _uiState.update { it.copy(currentUser = user) }
+    }
+
+    private fun persistCachedUser(user: UserProfile) {
+        runCatching { storage.cachedUserJson = apiClient.json.encodeToString(user) }
+    }
+
+    private fun loadCachedUser(): UserProfile? {
+        val raw = storage.cachedUserJson
+        if (raw.isBlank()) return null
+        return runCatching { apiClient.json.decodeFromString<UserProfile>(raw) }.getOrNull()
     }
 
     fun logout(): Job = viewModelScope.launch {
@@ -524,6 +572,8 @@ class AuthViewModel(
         }
         runCatching { apiClient.logout() }
         storage.clearAccessToken()
+        storage.cachedUserJson = ""
+        storage.outboxJson = "[]" 
         currentToken = null
         val savedUrl = currentBaseUrl
         val (setupNeeded, oidcOk, oidcName) = if (savedUrl.isNotBlank()) {
@@ -562,13 +612,16 @@ class AuthViewModel(
             }
             return
         }
+        val profile = resp.toUserProfile()
         storage.saveAccessToken(token)
+        persistCachedUser(profile)
         currentToken = token
         val spaces = runCatching { apiClient.getSpaces() }.getOrDefault(emptyList())
         _uiState.update {
             it.copy(
                 route = AppRoute.AUTHENTICATED,
-                currentUser = resp.toUserProfile(),
+                currentUser = profile,
+                offlineBootstrap = false,
                 spaces = spaces,
                 password = "",
                 totpCode = "",
