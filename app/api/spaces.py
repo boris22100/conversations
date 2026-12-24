@@ -223,10 +223,27 @@ async def delete_space(space_id: int, access: dict = Depends(require_space_admin
         row = await cur.fetchone()
         if not row:
             raise HTTPException(404, "Espace introuvable.")
+        # Fichiers uploadés des canaux de l'espace : la suppression en cascade
+        # nettoie la BDD (channels → messages → attachments), pas le disque.
+        att_cur = await db.execute(
+            """
+            SELECT a.stored_name FROM attachments a
+            JOIN messages m ON m.id = a.message_id
+            JOIN channels c ON c.id = m.channel_id
+            WHERE c.space_id = ?
+            """,
+            (space_id,),
+        )
+        files = [r["stored_name"] for r in await att_cur.fetchall()]
         await db.execute("DELETE FROM spaces WHERE id = ?", (space_id,))
         await log_audit_event(db, access["user"]["id"], access["user"]["username"], "space.deleted", "space", space_id, row["name"])
         await db.commit()
         _remove_avatar_file(row["avatar"])
+        for fname in files:
+            try:
+                os.remove(os.path.join(db_mod.UPLOAD_DIR, fname))
+            except OSError:
+                pass
         return {"ok": True}
     finally:
         await db.close()
@@ -318,6 +335,13 @@ async def update_space_member_role(
         role = await get_space_role(db, target_user_id, space_id)
         if not role:
             raise HTTPException(404, "Membre introuvable dans cet espace.")
+        if role == "owner" and payload.role != "owner":
+            cnt_cur = await db.execute(
+                "SELECT COUNT(*) AS c FROM space_members WHERE space_id = ? AND role = 'owner'",
+                (space_id,),
+            )
+            if int((await cnt_cur.fetchone())["c"]) <= 1:
+                raise HTTPException(400, "Impossible de rétrograder le dernier propriétaire de l'espace.")
         await db.execute(
             "UPDATE space_members SET role = ? WHERE space_id = ? AND user_id = ?",
             (payload.role, space_id, target_user_id),

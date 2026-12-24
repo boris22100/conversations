@@ -2,6 +2,14 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [Non publié]
+
+### Sécurité & Fiabilité (durcissement post-audit v1.3.1)
+- **Anti-TOCTOU sur UnifiedPush (DNS rebinding)** : `_send_single_unifiedpush` se connecte désormais sur l'IP **validée** lors de la résolution (`https://IP:port`), avec conservation du SNI (`extensions={"sni_hostname"}`) et de l'en-tête `Host` sur le nom d'hôte — un rebinding DNS entre la validation et la connexion ne peut plus rediriger la requête vers une adresse interne. L'enregistrement stocke toujours le nom d'hôte d'origine (nouvelle fonction pure `_resolve_unifiedpush_target`, support IPv6 avec crochets).
+- **Protection du dernier propriétaire d'Espace** : `PATCH /api/spaces/{id}/members/{uid}` refuse la rétrogradation du dernier `owner` (400), comme pour son retrait — un espace ne peut plus être orphelin de propriétaire par erreur.
+- **Suppression d'Espace : purge des fichiers** : `DELETE /api/spaces/{id}` supprime désormais du disque les pièces jointes des canaux de l'espace (la cascade SQLite ne nettoie que la BDD) — plus de fichiers orphelins.
+- **Tests** : +2 régressions (`test_unifiedpush_anti_toctou_pinned_ip` avec IPv6 et capture httpx, `test_space_last_owner_demotion_guard_and_file_cleanup`) — **91 tests**.
+
 ## [1.3.1] - 2026-12-24
 
 ### Arrière-plan, Réseau & Résilience hors-ligne (Lot A)

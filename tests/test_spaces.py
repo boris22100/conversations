@@ -1,3 +1,5 @@
+import os
+
 from fastapi.testclient import TestClient
 
 from app import database as db_mod
@@ -211,3 +213,42 @@ def test_space_avatar_upload_and_delete(monkeypatch, tmp_path):
         assert (Path(db_mod.AVATAR_DIR) / av_name2).is_file()
         assert admin_c.delete(f"/api/spaces/{sp_id}").status_code == 200
         assert not (Path(db_mod.AVATAR_DIR) / av_name2).exists()
+
+
+def test_space_last_owner_demotion_guard_and_file_cleanup(monkeypatch, tmp_path):
+    monkeypatch.setattr(db_mod, "DB_PATH", str(tmp_path / "spaces_guard.db"))
+    monkeypatch.setattr(db_mod, "UPLOAD_DIR", str(tmp_path / "uploads_guard"))
+    monkeypatch.setattr(db_mod, "AVATAR_DIR", str(tmp_path / "avatars_guard"))
+    common_mod._RATE_BUCKETS.clear()
+
+    with TestClient(app) as admin_c, TestClient(app) as bob_c:
+        assert admin_c.post("/api/auth/register", json={"username": "root_guard", "password": "password123"}).status_code == 200
+        sp = admin_c.post("/api/spaces", json={"name": "Espace Garde"}).json()
+        sp_id = sp["id"]
+        inv = admin_c.post("/api/invites", json={"space_id": sp_id, "max_uses": 5, "expires_hours": 24}).json()["code"]
+        assert bob_c.post("/api/auth/register", json={"username": "bob_guard", "password": "password123", "invite_code": inv}).status_code == 200
+        bob_id = bob_c.get("/api/auth/me").json()["id"]
+        admin_id = admin_c.get("/api/auth/me").json()["id"]
+
+        # 1. Impossible de rétrograder le dernier owner (même via un admin de l'espace ou global)
+        assert admin_c.patch(f"/api/spaces/{sp_id}/members/{admin_id}", json={"role": "member"}).status_code == 400
+        # Un autre owner existe -> la rétrogradation redevient possible
+        assert admin_c.patch(f"/api/spaces/{sp_id}/members/{bob_id}", json={"role": "owner"}).status_code == 200
+        assert admin_c.patch(f"/api/spaces/{sp_id}/members/{admin_id}", json={"role": "member"}).status_code == 200
+
+        # 2. La suppression d'un espace purge les fichiers uploadés de ses canaux
+        os.makedirs(db_mod.UPLOAD_DIR, exist_ok=True)
+        before = set(os.listdir(db_mod.UPLOAD_DIR))
+        ch_id = admin_c.get(f"/api/channels?space_id={sp_id}").json()[0]["id"]
+        resp = admin_c.post(
+            f"/api/channels/{ch_id}/upload",
+            files={"file": ("note.txt", b"contenu a purger", "text/plain")},
+            data={"content": "avec piece jointe"},
+        )
+        assert resp.status_code == 200
+        new_files = set(os.listdir(db_mod.UPLOAD_DIR)) - before
+        assert len(new_files) == 1
+        stored = new_files.pop()
+
+        assert admin_c.delete(f"/api/spaces/{sp_id}").status_code == 200
+        assert not os.path.exists(os.path.join(db_mod.UPLOAD_DIR, stored))

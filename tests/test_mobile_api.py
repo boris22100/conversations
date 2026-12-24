@@ -172,3 +172,59 @@ def test_unifiedpush_ssrf_subscription_dispatch_and_purge(monkeypatch, tmp_path)
         assert bob_c.post("/api/push/unifiedpush", json={"endpoint": valid_ep}).status_code == 200
         assert bob_c.post("/api/push/unifiedpush/unsubscribe", json={"endpoint": valid_ep}).status_code == 200
         assert bob_c.get("/api/push/unifiedpush").json() == []
+
+
+def test_unifiedpush_anti_toctou_pinned_ip(monkeypatch):
+    """Anti-TOCTOU : la validation et l'envoi utilisent la même IP résolue,
+    SNI et en-tête Host restant sur le nom d'hôte (pas de rebinding DNS possible)."""
+
+    def fake_getaddrinfo(host, port, type=0):
+        mapping = {"ntfy.example.org": "93.184.216.34", "v6.example.org": "2606:4700::1111"}
+        if host not in mapping:
+            raise socket.gaierror("unknown host")
+        if ":" in mapping[host]:
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", (mapping[host], port, 0, 0))]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (mapping[host], port))]
+
+    monkeypatch.setattr(push_mod.socket, "getaddrinfo", fake_getaddrinfo)
+
+    # 1. Résolution épinglée : URL sur IP, hôte conservé pour SNI/Host
+    pinned_url, host, ip = push_mod._resolve_unifiedpush_target("https://ntfy.example.org/up-token-abc?ttl=3600")
+    assert pinned_url == "https://93.184.216.34:443/up-token-abc?ttl=3600"
+    assert host == "ntfy.example.org" and ip == "93.184.216.34"
+
+    # IPv6 : crochets obligatoires dans l'URL épinglée
+    pinned_url6, host6, ip6 = push_mod._resolve_unifiedpush_target("https://v6.example.org/sub")
+    assert pinned_url6 == "https://[2606:4700::1111]:443/sub" or pinned_url6 == "https://[2606:4700::1111]/sub"
+    assert ip6 == "2606:4700::1111" and host6 == "v6.example.org"
+
+    # 2. L'enregistrement stocke bien l'URL d'origine (nom d'hôte), pas l'IP
+    assert push_mod.validate_unifiedpush_endpoint("https://ntfy.example.org/up-token-abc") == "https://ntfy.example.org/up-token-abc"
+
+    # 3. L'envoi réel se connecte sur l'IP validée, avec Host + SNI sur le nom d'hôte
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, content=None, headers=None, extensions=None):
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["extensions"] = extensions
+            return FakeResponse()
+
+    monkeypatch.setattr(push_mod.httpx, "Client", FakeClient)
+    assert push_mod._send_single_unifiedpush("https://ntfy.example.org/up-token-abc", b"payload") is True
+    assert captured["url"] == "https://93.184.216.34:443/up-token-abc"
+    assert captured["headers"]["Host"] == "ntfy.example.org"
+    assert captured["extensions"]["sni_hostname"] == "ntfy.example.org"
