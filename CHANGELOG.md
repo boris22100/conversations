@@ -2,6 +2,17 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.5.0] - 2026-12-24
+
+### Refactorisation (aucun changement fonctionnel, aucun changement d'URL)
+
+- **Découpage du frontend (R1)** : `app/static/app.js` (2 593 lignes, 63 fonctions globales) est remplacé par **9 modules classiques ordonnés** dans `app/static/app/` (`00-base` → `80-features`), chargés séquentiellement par `index.html`. Aucun bundler, aucun module ES, aucun `onclick` inline : la CSP `script-src 'self'` sans `unsafe-inline` est inchangée. Seul ajustement d'exécution : `boot()` est appelée en toute fin du dernier module (tous les globals sont définis au démarrage). `sw.js` inchangé (il ne met pas l'app en cache).
+- **Éclatement du routeur d'authentification (R2)** : `app/api/auth.py` (850 lignes) → 376 lignes ; les routes profil/2FA/avatar/sessions et l'export RGPD migrent vers `app/api/profile.py` et `app/api/export.py`. Contrats URL, payloads et comportements identiques.
+- **Éclatement du module fourre-tout (R3)** : `app/services/common.py` (829 lignes) → 555 lignes ; le rate-limit, les avatars, la suppression de compte, l'export RGPD et la maintenance migrent vers `app/services/ratelimit.py`, `avatars.py`, `account.py`, `gdpr.py`, `maintenance.py` (ré-exportés par `common.py` — aucun site d'import modifié).
+- **Couverture de tests (R4)** : 82 % → **89 %** (155 tests) — `icons` 35→100 %, `webhooks` 76→97 %, `ws_router` 70→86 %, `oidc` 75→88 % (`tests/test_v150_coverage.py`, 30 nouveaux tests).
+- **Fixtures centralisées (R5)** : la fixture `isolated_db` (isolation `DATA_DIR`/`DB_PATH`/`UPLOAD_DIR` + reset des buckets de rate-limit) est partagée dans `conftest.py` — les 6 copies identiques des modules de tests délèguent en une ligne. Corrige au passage une fragilité : les buckets de rate-limit en mémoire ne fuisent plus entre modules de tests.
+- **Android** : `versionCode` 10302 → **10400**.
+
 ## [1.4.2] - 2026-12-24
 
 ### Qualité & process (aucun changement fonctionnel)
