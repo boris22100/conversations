@@ -213,16 +213,19 @@ async def dispatch_web_push(
         space_id = int(sp_row["space_id"]) if sp_row else 1
 
         if channel_type == "public":
+            # Cloisonnement espace : comme pour UnifiedPush, seuls les membres
+            # de l'espace du canal peuvent recevoir une notification (C2).
             cur = await db.execute(
                 """
                 SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, u.username, u.status, u.vip_user_ids,
                        COALESCE(cr.muted, 0) AS channel_muted
                 FROM push_subscriptions s
                 JOIN users u ON u.id = s.user_id
+                JOIN space_members sm ON sm.space_id = ? AND sm.user_id = s.user_id
                 LEFT JOIN channel_reads cr ON cr.user_id = s.user_id AND cr.channel_id = ?
                 WHERE s.user_id != ?
                 """,
-                (channel_id, sender_id),
+                (space_id, channel_id, sender_id),
             )
             up_cur = await db.execute(
                 """

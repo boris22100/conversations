@@ -13,6 +13,7 @@ from ..services.common import (
     get_user_display,
     spawn_task,
 )
+from ..services.common import broadcast_channel_event
 from ..ws import manager
 
 router = APIRouter()
@@ -158,10 +159,7 @@ async def websocket_endpoint(ws: WebSocket):
                         "reactions": {},
                     },
                 }
-                if ctype == "public":
-                    await manager.broadcast_all(payload)
-                else:
-                    await manager.send_to_users(members, payload)
+                await broadcast_channel_event(channel_id, ctype, members, payload)
 
                 spawn_task(dispatch_outgoing_webhooks(channel_id, cname or "", author, content, msg_id))
                 spawn_task(dispatch_web_push(channel_id, ctype, members, user["id"], author, content, cname or ""))
@@ -177,10 +175,7 @@ async def websocket_endpoint(ws: WebSocket):
                 if not allowed:
                     continue
                 payload = {"type": "typing", "channel_id": channel_id, "username": author}
-                if ctype == "public":
-                    await manager.broadcast_all(payload)
-                else:
-                    await manager.send_to_users(members, payload)
+                await broadcast_channel_event(channel_id, ctype, members, payload)
     except (WebSocketDisconnect, Exception):
         pass
     finally:

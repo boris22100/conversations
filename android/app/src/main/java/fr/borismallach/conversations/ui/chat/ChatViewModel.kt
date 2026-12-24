@@ -879,12 +879,12 @@ class ChatViewModel(
         }
     }
 
-    fun verifyTotpSetup(code: String): Job = viewModelScope.launch {
+    fun verifyTotpSetup(code: String, password: String): Job = viewModelScope.launch {
         val cleaned = code.replace(" ", "").trim()
-        if (cleaned.isEmpty()) return@launch
+        if (cleaned.isEmpty() || password.isBlank()) return@launch
         _uiState.update { it.copy(isSavingProfile = true, profileFeedback = null, errorBanner = null) }
         try {
-            val res = apiClient.verify2fa(cleaned)
+            val res = apiClient.verify2fa(cleaned, password)
             applyRotatedTokenIfPresent(res.accessToken)
             val updated = _uiState.value.currentUser.copy(totpEnabled = res.totpEnabled)
             onUserUpdated(updated)

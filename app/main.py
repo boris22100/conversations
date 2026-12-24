@@ -1,16 +1,17 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 import time
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api import admin, auth, channels, spaces, media, messages, observability, oidc, polls, webhooks, ws_router
 from .auth import validate_env_secrets
-from .database import DB_PATH, UPLOAD_DIR, init_db
+from .database import DATA_DIR, DB_PATH, UPLOAD_DIR, init_db
 from .icons import ensure_pwa_icons
 from .push import ensure_vapid_keys
 from .services.common import _RATE_BUCKETS, run_retention_and_maintenance  # noqa: F401
@@ -38,6 +39,10 @@ async def lifespan(_: FastAPI):
     await init_db()
     ensure_vapid_keys()
     ensure_pwa_icons()
+    # Présence WS cloisonnée : chaque utilisateur ne voit que les membres de ses espaces.
+    from .services.common import presence_scope_for
+    from .ws import manager
+    manager.presence_scope_fn = presence_scope_for
     maint_task = asyncio.create_task(_periodic_maintenance_loop())
     try:
         yield
@@ -136,3 +141,13 @@ app.include_router(webhooks.router)
 app.include_router(admin.router)
 app.include_router(observability.router)
 app.include_router(ws_router.router)
+
+
+@app.get("/.well-known/assetlinks.json")
+async def digital_asset_links():
+    """App Links Android (C3) : déposez le fichier généré par Android Studio
+    (Digital Asset Links, signé avec la clé de l'APK) dans /data/assetlinks.json."""
+    dal_path = os.path.join(DATA_DIR, "assetlinks.json")
+    if os.path.exists(dal_path):
+        return FileResponse(dal_path, media_type="application/json", headers={"Cache-Control": "public, max-age=300"})
+    return JSONResponse([], headers={"Cache-Control": "public, max-age=300"})

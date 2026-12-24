@@ -53,6 +53,14 @@ from ..ws import manager
 router = APIRouter()
 
 
+MAX_PASSWORD_BYTES = 72  # bcrypt ne hache que les 72 premiers octets et lève ValueError au-delà
+
+
+def _check_password_length(password: str) -> None:
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise HTTPException(400, "Mot de passe trop long (72 octets maximum).")
+
+
 class AuthPayload(BaseModel):
     username: str
     password: str
@@ -62,6 +70,7 @@ class AuthPayload(BaseModel):
 
 class TotpVerifyPayload(BaseModel):
     code: str
+    password: str
 
 
 class TotpDisablePayload(BaseModel):
@@ -101,11 +110,17 @@ async def register(payload: AuthPayload, request: Request, response: Response):
     username = payload.username.strip()
     if not re.match(r"^[a-zA-Z0-9._-]{3,24}$", username):
         raise HTTPException(400, "Nom d'utilisateur invalide (3-24 caractères alphanumériques).")
+    _check_password_length(payload.password)
     if len(payload.password) < 6:
         raise HTTPException(400, "Mot de passe trop court (6 caractères minimum).")
 
     db = await db_mod.get_db()
     try:
+        # M12 : verrou d'écriture immédiat pour que le test « premier utilisateur »
+        # soit transactionnel (deux inscriptions simultanées sur instance vierge
+        # ne doivent donner qu'un seul admin).
+        if not db.in_transaction:
+            await db.execute("BEGIN IMMEDIATE")
         cur = await db.execute("SELECT COUNT(*) as c FROM users")
         is_first_user = (await cur.fetchone())["c"] == 0
         role = "admin" if is_first_user else "member"
@@ -217,6 +232,7 @@ async def login(payload: AuthPayload, request: Request, response: Response):
             # Temps de réponse identique que le compte existe ou non (anti-énumération).
             await verify_password_or_dummy(payload.password, None)
             await _register_failure()
+        _check_password_length(payload.password)
         if not await verify_password_async(payload.password, user["password_hash"]):
             await _register_failure()
 
@@ -313,6 +329,14 @@ async def me(user: dict = Depends(get_current_user)):
 
 @router.post("/api/profile/2fa/setup")
 async def setup_2fa(user: dict = Depends(get_current_user)):
+    db0 = await db_mod.get_db()
+    try:
+        cur0 = await db0.execute("SELECT totp_enabled FROM users WHERE id = ?", (user["id"],))
+        row0 = await cur0.fetchone()
+        if row0 and int(row0["totp_enabled"] or 0) == 1:
+            raise HTTPException(400, "Le 2FA est déjà actif : désactive-le d'abord (mot de passe requis).")
+    finally:
+        await db0.close()
     secret = generate_totp_secret()
     uri = get_totp_uri(secret, user["username"])
     qr_svg = render_qr_svg(uri)
@@ -332,8 +356,18 @@ async def setup_2fa(user: dict = Depends(get_current_user)):
 async def verify_2fa(payload: TotpVerifyPayload, user: dict = Depends(get_current_user), response: Response = None):
     if not check_rate_limit(f"2fa:verify:{user['id']}", 10, 60):
         raise HTTPException(429, "Trop de tentatives. Réessaie dans une minute.")
+    # M9 : l'activation du 2FA exige le mot de passe (une session volée pourrait
+    # sinon activer le 2FA et révoquer les sessions de la victime).
+    if not check_rate_limit(f"pwd:verify:{user['id']}", 5, 60):
+        raise HTTPException(429, "Trop de tentatives. Réessaie dans une minute.")
+    _check_password_length(payload.password)
     db = await db_mod.get_db()
     try:
+        pwd_cur = await db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],))
+        pwd_row = await pwd_cur.fetchone()
+        if not pwd_row or not await verify_password_async(payload.password, pwd_row["password_hash"]):
+            raise HTTPException(400, "Mot de passe incorrect.")
+
         cur = await db.execute("SELECT totp_secret, totp_last_step FROM users WHERE id = ?", (user["id"],))
         row = await cur.fetchone()
         secret = row["totp_secret"] if row else ""
@@ -455,7 +489,7 @@ async def get_avatar(filename: str, user: dict = Depends(get_current_user)):
     file_path = os.path.join(db_mod.AVATAR_DIR, safe_name)
     if not os.path.isfile(file_path):
         raise HTTPException(404, "Avatar introuvable.")
-    return FileResponse(file_path, media_type="image/webp", headers={"Cache-Control": "public, max-age=3600"})
+    return FileResponse(file_path, media_type="image/webp", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.patch("/api/profile")
@@ -476,6 +510,8 @@ async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_curren
     db = await db_mod.get_db()
     try:
         if payload.new_password:
+            _check_password_length(payload.new_password)
+            _check_password_length(payload.current_password or "")
             if len(payload.new_password) < 6:
                 raise HTTPException(400, "Nouveau mot de passe trop court (6 caractères minimum).")
             cur = await db.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],))
@@ -688,6 +724,7 @@ async def delete_own_account(
 ):
     if not check_rate_limit(f"self-delete:user:{user['id']}", 5, 300):
         raise HTTPException(429, "Trop de tentatives. Réessaie dans 5 minutes.")
+    _check_password_length(payload.password)
 
     db = await db_mod.get_db()
     try:

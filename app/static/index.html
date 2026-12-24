@@ -8,7 +8,7 @@
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <meta name="theme-color" content="#111114" />
-  <link rel="stylesheet" href="/static/styles.css?v=1.3.1" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.3.2" />
 </head>
 <body class="h-full overflow-hidden font-sans antialiased">
 
@@ -20,7 +20,7 @@
         <div>
           <div class="flex items-baseline gap-2">
             <h1 class="text-2xl font-bold tracking-tight">Conversations</h1>
-            <span class="text-xs font-mono text-muted">v1.3.1</span>
+            <span class="text-xs font-mono text-muted">v1.3.2</span>
           </div>
           <p id="auth-subtitle" class="text-xs text-muted">Connecte-toi pour rejoindre tes canaux.</p>
         </div>
@@ -79,7 +79,7 @@
           <img src="/static/icon.svg" alt="" aria-hidden="true" class="w-7 h-7 rounded-lg shrink-0" />
           <div class="flex items-baseline gap-1.5 truncate">
             <span class="font-bold tracking-tight text-[15px]">conversations</span>
-            <span class="text-[11px] font-mono text-muted">v1.3.1</span>
+            <span class="text-[11px] font-mono text-muted">v1.3.2</span>
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -329,10 +329,14 @@
                   <code id="prof-2fa-secret" class="block text-[11px] font-mono break-all bg-surface border border-theme rounded-lg p-1.5"></code>
                 </div>
               </div>
-              <div class="flex gap-2">
-                <label for="prof-2fa-code" class="sr-only">Code 2FA à 6 chiffres</label>
-                <input id="prof-2fa-code" type="text" inputmode="numeric" maxlength="6" placeholder="Code à 6 chiffres" class="flex-1 bg-surface border border-theme rounded-xl px-3 py-1.5 text-xs font-mono" />
-                <button type="button" id="btn-2fa-verify" class="px-3 py-1.5 btn-accent rounded-xl text-xs font-medium">Confirmer</button>
+              <div class="space-y-2">
+                <div class="flex gap-2">
+                  <label for="prof-2fa-code" class="sr-only">Code 2FA à 6 chiffres</label>
+                  <input id="prof-2fa-code" type="text" inputmode="numeric" maxlength="6" placeholder="Code à 6 chiffres" class="flex-1 bg-surface border border-theme rounded-xl px-3 py-1.5 text-xs font-mono" />
+                  <button type="button" id="btn-2fa-verify" class="px-3 py-1.5 btn-accent rounded-xl text-xs font-medium">Confirmer</button>
+                </div>
+                <label for="prof-2fa-pwd" class="sr-only">Mot de passe pour activer le 2FA</label>
+                <input id="prof-2fa-pwd" type="password" autocomplete="current-password" placeholder="Mot de passe (requis pour activer)" class="w-full bg-surface border border-theme rounded-xl px-3 py-1.5 text-xs" />
               </div>
             </div>
           </div>
@@ -640,6 +644,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=1.3.1"></script>
+  <script src="/static/app.js?v=1.3.2"></script>
 </body>
 </html>

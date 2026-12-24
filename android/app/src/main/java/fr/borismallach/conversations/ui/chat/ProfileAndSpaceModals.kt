@@ -78,7 +78,7 @@ fun ProfileSettingsDialog(
     onDeleteAvatar: () -> Unit,
     onSaveProfile: (displayName: String, bio: String, status: String, autoAway: Int, currentPwd: String, newPwd: String) -> Unit,
     onStartTotpSetup: () -> Unit,
-    onVerifyTotp: (String) -> Unit,
+    onVerifyTotp: (String, String) -> Unit,
     onDisableTotp: (String) -> Unit,
     screenSecurityEnabled: Boolean = false,
     onToggleScreenSecurity: (Boolean) -> Unit = {},
@@ -94,6 +94,7 @@ fun ProfileSettingsDialog(
     var currentPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
     var totpCodeInput by remember { mutableStateOf("") }
+    var verifyTotpPwd by remember { mutableStateOf("") }
     var disableTotpPwd by remember { mutableStateOf("") }
 
     val statuses = listOf(
@@ -402,12 +403,22 @@ fun ProfileSettingsDialog(
                                 label = { Text("Code à 6 chiffres") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             )
+                            OutlinedTextField(
+                                value = verifyTotpPwd,
+                                onValueChange = { verifyTotpPwd = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                label = { Text("Mot de passe pour activer le 2FA") },
+                                visualTransformation = PasswordVisualTransformation(),
+                            )
                             Button(
                                 onClick = {
-                                    onVerifyTotp(totpCodeInput)
+                                    onVerifyTotp(totpCodeInput, verifyTotpPwd)
                                     totpCodeInput = ""
+                                    verifyTotpPwd = ""
                                 },
-                                enabled = !isSaving && totpCodeInput.length == 6,
+                                enabled = !isSaving && totpCodeInput.length == 6 && verifyTotpPwd.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),

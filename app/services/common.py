@@ -1,4 +1,6 @@
 import asyncio
+import ipaddress
+import socket
 from collections import defaultdict
 from datetime import datetime, timezone
 import hashlib
@@ -9,7 +11,9 @@ import os
 import re
 import sqlite3
 import time
+import warnings
 import zipfile
+from urllib.parse import urlparse
 
 from fastapi import Depends, HTTPException, Response
 import httpx
@@ -17,8 +21,10 @@ from PIL import Image, ImageOps
 
 from .. import database as db_mod
 from ..auth import COOKIE_NAME, COOKIE_SECURE, TOKEN_TTL_DAYS, get_current_user
+from ..ws import manager
 
-Image.MAX_IMAGE_PIXELS = 20_000_000
+Image.MAX_IMAGE_PIXELS = 12_000_000  # M3 : 12 MP max (une image 5 Mo compressée peut décompresser des centaines de Mo)
+warnings.simplefilter("error", Image.DecompressionBombWarning)  # 12→24 MP : erreur au lieu d'un simple avertissement
 
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "25")) * 1024 * 1024
 RETENTION_DAYS = max(0, int(os.getenv("RETENTION_DAYS", "0")))
@@ -504,6 +510,10 @@ async def dispatch_outgoing_webhooks(channel_id: int, channel_name: str, usernam
             tw = (h["trigger_word"] or "").strip()
             if tw and not content.lower().startswith(tw.lower()):
                 continue
+            try:
+                await asyncio.to_thread(validate_outgoing_webhook_url, h["target_url"])
+            except ValueError:
+                continue  # cible devenue invalide/privée : on n'envoie pas
             headers = {"Content-Type": "application/json", "User-Agent": "Conversations-Webhook/1.0"}
             if h["secret"]:
                 sig = hmac.new(h["secret"].encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
@@ -708,3 +718,93 @@ async def run_retention_and_maintenance(retention_days: int | None = None, vacuu
         "vacuumed": vacuum,
         "db_size_bytes": db_size,
     }
+
+
+async def broadcast_channel_event(channel_id: int, ctype: str, members: list[int], payload: dict) -> None:
+    """Diffusion WebSocket cloisonnée par espace (CWE-862/CWE-200).
+
+    - Canal public : envoi aux membres de l'ESPACE du canal (jamais à toute
+      l'instance — les espaces sont censés être isolés).
+    - Canal privé/DM : envoi aux membres du canal uniquement.
+    """
+    if ctype != "public":
+        await manager.send_to_users(list(members), payload)
+        return
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute(
+            """
+            SELECT sm.user_id FROM space_members sm
+            WHERE sm.space_id = (SELECT space_id FROM channels WHERE id = ?)
+            """,
+            (channel_id,),
+        )
+        ids = [r["user_id"] for r in await cur.fetchall()]
+    finally:
+        await db.close()
+    await manager.send_to_users(ids, payload)
+
+
+async def presence_scope_for(user_id: int) -> set[int]:
+    """IDs visibles dans la présence : uniquement les utilisateurs partageant au moins un espace."""
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute(
+            """
+            SELECT DISTINCT sm2.user_id AS uid FROM space_members sm1
+            JOIN space_members sm2 ON sm2.space_id = sm1.space_id
+            WHERE sm1.user_id = ?
+            """,
+            (user_id,),
+        )
+        return {r["uid"] for r in await cur.fetchall()}
+    finally:
+        await db.close()
+
+
+def _webhooks_allow_private() -> bool:
+    return os.getenv("WEBHOOKS_ALLOW_PRIVATE", "false").strip().lower() == "true"
+
+
+def validate_outgoing_webhook_url(url: str) -> str:
+    """Anti-SSRF pour les webhooks sortants (M1, défense en profondeur).
+
+    http(s) uniquement, sans identifiants dans l'URL, résolution DNS vérifiée :
+    IP privées/boucle/link-local refusées sauf WEBHOOKS_ALLOW_PRIVATE=true
+    (utile pour un Alertmanager interne).
+    """
+    cleaned = (url or "").strip()
+    if not cleaned or len(cleaned) > 1024:
+        raise ValueError("URL webhook invalide.")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("URL webhook http(s) requise (sans identifiants dans l'URL).")
+    host = parsed.hostname.lower().rstrip(".")
+    if not _webhooks_allow_private() and (
+        host in ("localhost",) or host.endswith((".local", ".internal", ".arpa"))
+    ):
+        raise ValueError("Hôte local non autorisé pour un webhook sortant.")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as exc:
+        raise ValueError("Port invalide.") from exc
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("Impossible de résoudre l'hôte du webhook.") from exc
+    if not infos:
+        raise ValueError("Aucune adresse IP résolue pour l'hôte du webhook.")
+    if not _webhooks_allow_private():
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if (
+                not ip.is_global
+                or ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_multicast
+                or ip.is_reserved
+                or ip.is_unspecified
+            ):
+                raise ValueError("Adresse IP privée ou réservée refusée pour un webhook sortant.")
+    return cleaned

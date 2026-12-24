@@ -97,6 +97,37 @@ fun stripExifAndCompressImage(file: PickedUploadFile, maxDim: Int = MAX_IMAGE_DI
     }.getOrDefault(file)
 }
 
+/**
+ * M14 : allowlist stricte des MIME ouvrables via ACTION_VIEW. Un fichier dont le
+ * type n'est pas explicitement autorisé (text/html, XML, scripts, types inconnus,
+ * */*) ne peut pas être confié à une application externe.
+ */
+private val SAFE_VIEW_MIME_PREFIXES = listOf("image/", "audio/", "video/")
+private val SAFE_VIEW_MIME_EXACT = setOf(
+    "text/plain",
+    "text/csv",
+    "text/markdown",
+    "application/pdf",
+    "application/json",
+    "application/zip",
+    "application/x-7z-compressed",
+    "application/x-tar",
+    "application/vnd.rar",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.oasis.opendocument.presentation",
+)
+
+fun isSafeToView(mime: String): Boolean {
+    val clean = mime.trim().lowercase().substringBefore(';').trim()
+    if (clean.isBlank() || clean == "*/*") return false
+    return clean in SAFE_VIEW_MIME_EXACT || SAFE_VIEW_MIME_PREFIXES.any { clean.startsWith(it) }
+}
+
 suspend fun downloadAndOpenAttachment(
     context: Context,
     attachment: AttachmentDto,
@@ -117,7 +148,10 @@ suspend fun downloadAndOpenAttachment(
             "${context.packageName}.fileprovider",
             target,
         )
-        val mime = attachment.mimeType.ifBlank { "*/*" }
+        val mime = attachment.mimeType.ifBlank { "" }
+        if (!isSafeToView(mime)) {
+            error("Type de fichier non autorisé à l'ouverture (${mime.ifBlank { "inconnu" }}).")
+        }
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(contentUri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

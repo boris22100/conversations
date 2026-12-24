@@ -226,8 +226,8 @@ class ConversationsApiClient(
 
     suspend fun setup2fa(): TotpSetupResponse = postEmpty("/api/profile/2fa/setup")
 
-    suspend fun verify2fa(code: String): TotpVerifyResponse =
-        post("/api/profile/2fa/verify", TotpVerifyRequest(code))
+    suspend fun verify2fa(code: String, password: String): TotpVerifyResponse =
+        post("/api/profile/2fa/verify", TotpVerifyRequest(code, password))
 
     suspend fun disable2fa(password: String): TotpDisableResponse =
         post("/api/profile/2fa/disable", TotpDisableRequest(password))

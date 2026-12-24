@@ -20,6 +20,7 @@ from ..services.common import (
     get_user_display,
     require_channel_access,
 )
+from ..services.common import broadcast_channel_event
 from ..ws import manager
 
 router = APIRouter()
@@ -60,6 +61,27 @@ _KNOWN_PUSH_HOSTS = (
     "notify.windows.com",
     "web.push.microsoft.com",
 )
+
+
+
+_ALLOWED_UPLOAD_MIME_PREFIXES = ("image/", "audio/", "video/")
+_ALLOWED_UPLOAD_MIMES = {
+    "application/pdf", "application/json", "application/zip", "application/x-7z-compressed",
+    "application/x-tar", "application/x-rar-compressed", "application/vnd.rar",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "text/plain", "text/csv", "text/markdown",
+}
+# Toujours refusés : exécutable par le navigateur (XSS via ouverture/preview).
+_BLOCKED_UPLOAD_MIMES = {
+    "text/html", "application/xhtml+xml", "image/svg+xml", "application/xml", "text/xml",
+    "application/javascript", "text/javascript", "application/x-javascript",
+    "application/x-httpd-php", "application/x-sh", "application/ecmascript",
+}
 
 
 def _is_known_push_endpoint(endpoint: str) -> bool:
@@ -197,6 +219,12 @@ async def upload_file(
     if used_bytes + len(data) > MAX_STORAGE_BYTES:
         raise HTTPException(507, f"Quota de stockage atteint ({MAX_STORAGE_MB} Mo).")
 
+    upload_mime = (file.content_type or "application/octet-stream").split(";")[0].strip().lower()
+    if upload_mime in _BLOCKED_UPLOAD_MIMES or not (
+        upload_mime.startswith(_ALLOWED_UPLOAD_MIME_PREFIXES) or upload_mime in _ALLOWED_UPLOAD_MIMES
+    ):
+        raise HTTPException(400, "Type de fichier non autorisé.")
+
     orig_name = os.path.basename(file.filename or ("vocal.webm" if is_voice else "fichier"))
     ext = os.path.splitext(orig_name)[1][:10]
     stored_name = f"{secrets.token_hex(16)}{ext}"
@@ -236,10 +264,7 @@ async def upload_file(
         "reactions": {},
     }
     payload = {"type": "message", "message": message_obj}
-    if ctype == "public":
-        await manager.broadcast_all(payload)
-    else:
-        await manager.send_to_users(members, payload)
+    await broadcast_channel_event(channel_id, ctype, members, payload)
     return message_obj
 
 

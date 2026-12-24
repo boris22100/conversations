@@ -102,7 +102,7 @@ AUTHZ_CASES = [
     ("GET", "/api/auth/me", None, {"anon": 401, "outsider": 200, "insider": 200, "admin": 200}),
     ("GET", "/api/users", None, {"anon": 401, "outsider": 200, "insider": 200, "admin": 200}),
     ("GET", "/api/channels", None, {"anon": 401, "outsider": 200, "insider": 200, "admin": 200}),
-    ("GET", "/api/settings", None, {"anon": 401, "outsider": 200, "insider": 200, "admin": 200}),
+    ("GET", "/api/settings", None, {"anon": 401, "outsider": 403, "insider": 403, "admin": 200}),  # M5 v1.3.2 : admin-only
     ("GET", "/api/invites", None, {"anon": 401, "outsider": 403, "insider": 403, "admin": 200}),
     ("GET", "/api/profile/export", None, {"anon": 401, "outsider": 200, "insider": 200, "admin": 200}),
     # --- Routes Administrateur Strictes ---

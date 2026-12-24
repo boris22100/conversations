@@ -329,7 +329,7 @@ def test_2fa_totp_backup_codes_and_admin_reset():
 
         # 2. Activation avec code TOTP valide -> 8 codes de secours
         valid_code = _hotp(secret, int(time.time()) // 30)
-        ver_res = user_client.post("/api/profile/2fa/verify", json={"code": valid_code})
+        ver_res = user_client.post("/api/profile/2fa/verify", json={"code": valid_code, "password": "password123"})
         assert ver_res.status_code == 200
         backup_codes = ver_res.json()["backup_codes"]
         assert len(backup_codes) == 8

@@ -1,10 +1,18 @@
+# Note durcissement : images de base pinnées par tag (et non par digest) — choix
+# assumé pour continuer à recevoir les correctifs de sécurité des images Debian/Alpine
+# à chaque rebuild ; `apk upgrade` applique les correctifs ponctuels du runtime.
 FROM debian:bookworm-slim AS css-builder
 ARG TARGETARCH
 WORKDIR /build
 
+# Checksums SHA256 officiels de tailwindcss v3.4.17 (reproductibilité + intégrité du binaire).
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x64") \
+    && EXPECTED_SHA=$([ "$TARGETARCH" = "arm64" ] \
+        && echo "69b1378b8133192d7d2feb12a116fa12d035594f58db3eff215879e4ad8cf39b" \
+        || echo "7d24f7fa191d2193b78cd5f5a42a6093e14409521908529f42d80b11fde1f1d4") \
     && curl -sLo /usr/local/bin/tailwindcss "https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/tailwindcss-linux-${ARCH}" \
+    && echo "${EXPECTED_SHA}  /usr/local/bin/tailwindcss" | sha256sum -c - \
     && chmod +x /usr/local/bin/tailwindcss \
     && rm -rf /var/lib/apt/lists/*
 

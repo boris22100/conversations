@@ -9,6 +9,9 @@ class ConnectionManager:
         self.auto_away: set[int] = set()
         self.presence_debounce = presence_debounce
         self._presence_task: asyncio.Task | None = None
+        # Filtre de présence par espace : async (user_id) -> set[int] des IDs visibles.
+        # Injecté au démarrage (services.common.presence_scope_for) ; None = pas de filtre.
+        self.presence_scope_fn = None
 
     async def connect(self, user_id: int, ws: WebSocket, pref_status: str = "online"):
         await ws.accept()
@@ -18,7 +21,7 @@ class ConnectionManager:
         try:
             await ws.send_json({
                 "type": "presence",
-                "statuses": self.presence_map(),
+                "statuses": await self.presence_map_for(user_id),
             })
         except Exception:
             self.active.get(user_id, set()).discard(ws)
@@ -78,6 +81,19 @@ class ConnectionManager:
     def presence_map(self) -> dict[str, str]:
         return {str(uid): self.get_effective_status(uid) for uid in self.active.keys()}
 
+    async def presence_map_for(self, user_id: int) -> dict[str, str]:
+        """Présence filtrée : ne révèle que les utilisateurs partageant au moins un espace."""
+        statuses = self.presence_map()
+        if self.presence_scope_fn is None:
+            return statuses
+        try:
+            allowed = await self.presence_scope_fn(user_id)
+        except Exception:
+            return statuses
+        if allowed is None:
+            return statuses
+        return {k: v for k, v in statuses.items() if int(k) in allowed}
+
     def online_user_ids(self) -> list[int]:
         return [uid for uid in self.active.keys() if self.get_effective_status(uid) != "offline"]
 
@@ -96,10 +112,11 @@ class ConnectionManager:
         await self.send_to_users(list(self.active.keys()), payload)
 
     async def broadcast_presence(self):
-        await self.broadcast_all({
-            "type": "presence",
-            "statuses": self.presence_map(),
-        })
+        # Présence cloisonnée par espace : chaque utilisateur ne reçoit que
+        # les statuts des membres de ses espaces (pas toute l'instance).
+        for uid in list(self.active.keys()):
+            scoped = await self.presence_map_for(uid)
+            await self.send_to_users([uid], {"type": "presence", "statuses": scoped})
 
 
 manager = ConnectionManager()

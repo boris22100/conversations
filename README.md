@@ -81,7 +81,7 @@ docker compose pull && docker compose up -d && curl -s [http://127.0.0.1:8005/he
 | `OIDC_PROVIDER_NAME` | `SSO / OIDC` | Libellé du bouton SSO. |
 | `OIDC_SCOPES` | `openid profile email` | Scopes OIDC demandés. |
 | `OIDC_AUTO_PROVISION` | `true` | Création automatique d'un compte local au premier login OIDC. |
-| `OIDC_AUTO_LINK` | `false` | Liaison automatique par e-mail vérifié (désactivée par défaut). |
+| `OIDC_AUTO_LINK` | `false` | Liaison automatique par e-mail **complet stocké et vérifié** (colonne `users.email`, renseignée uniquement par le provisionnement OIDC avec `email_verified=true`) — les comptes locaux sans e-mail vérifié ne sont jamais liés (désactivée par défaut). |
 | `OIDC_AUTO_LINK_DOMAINS` | *(vide)* | Domaine(s) autorisés pour la liaison automatique OIDC, séparés par des virgules. |
 
 ## Documentation
