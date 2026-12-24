@@ -58,6 +58,26 @@ docker compose stop && cp -a data/conversations.db "backups/conversations-$(date
 docker compose pull && docker compose up -d && curl -s [http://127.0.0.1:8005/healthz](http://127.0.0.1:8005/healthz)
 ```
 
+### Test de charge (objectifs de fiabilité)
+
+La stabilité temps réel est vérifiable à chaque release avec [k6](https://k6.io) :
+
+```bash
+# Jeton Bearer (API mobile) :
+TOKEN=$(curl -s -X POST http://127.0.0.1:8005/api/auth/login \
+  -H "X-Client-Type: mobile" -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"password123"}' | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+
+BASE_URL=http://127.0.0.1:8005 TOKEN="$TOKEN" CHANNEL_ID=1 VUS=200 DURATION=2m \
+  k6 run tools/loadtest/ws_load.js
+```
+
+Objectifs : **0 message perdu** (`ws_messages_missing == 0`) et **p95 latence d'écho < 250 ms**. Chaque connexion dispose d'une file d'envoi bornée (256 messages) : un client trop lent est déconnecté (1013) au lieu de saturer le serveur, et un `docker compose restart` annonce `server_shutdown` aux clients avant fermeture propre (1001) — aucun message perdu lors des mises à jour.
+
+### Corrélation des logs
+
+Chaque requête porte un identifiant de corrélation : l'en-tête `X-Request-ID` entrant est réutilisé s'il est sûr, sinon généré ; il est renvoyé au client et disponible dans toute ligne de log applicative via `%(request_id)s`. En cas d'incident, un utilisateur peut fournir l'identifiant affiché par son client pour une recherche immédiate dans les logs.
+
 ## Configuration
 
 | Variable | Défaut | Description |

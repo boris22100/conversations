@@ -57,6 +57,13 @@ def check_rate_limit(key: str, max_calls: int, window_sec: float) -> bool:
     if len(bucket) >= max_calls:
         _RATE_BUCKETS[key] = bucket
         _RATE_BUCKET_EXPIRY[key] = now + window_sec
+        # B6 : compteur de refus, exposé sous conversations_rate_limit_hits_total.
+        try:
+            from .metrics import incr_metric
+
+            incr_metric("rate_limit_hits_total")
+        except Exception:
+            pass
         return False
     bucket.append(now)
     _RATE_BUCKETS[key] = bucket
