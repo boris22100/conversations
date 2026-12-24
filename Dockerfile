@@ -20,7 +20,7 @@ COPY tailwind.config.js ./
 COPY app/static ./app/static
 RUN tailwindcss -i ./app/static/input.css -o ./app/static/styles.css --minify
 
-FROM python:3.12-alpine AS py-builder
+FROM python:3.15-alpine AS py-builder
 WORKDIR /build
 
 RUN apk add --no-cache build-base libffi-dev openssl-dev zlib-dev jpeg-dev \
@@ -31,7 +31,7 @@ COPY requirements.txt .
 RUN /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
     && rm -rf /opt/venv/lib/python3.12/site-packages/pip* /opt/venv/bin/pip*
 
-FROM python:3.12-alpine
+FROM python:3.15-alpine
 
 WORKDIR /srv
 ENV PYTHONDONTWRITEBYTECODE=1 \
