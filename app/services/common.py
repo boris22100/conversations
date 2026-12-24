@@ -678,6 +678,17 @@ async def run_retention_and_maintenance(retention_days: int | None = None, vacuu
 
     db = await db_mod.get_db()
     try:
+        # C16 : purge des sessions (C11) dont le jeton ne peut plus être valide —
+        # un JWT expire TOKEN_TTL_DAYS jours après la création de sa session ; au-delà
+        # de TTL + 1 jour de marge, la ligne de session est morte. Purge indépendante
+        # de RETENTION_DAYS (qui ne concerne que messages et journal d'audit).
+        session_cutoff = f"-{TOKEN_TTL_DAYS + 1} days"
+        s_cur = await db.execute(
+            "DELETE FROM sessions WHERE created_at < datetime('now', ?)",
+            (session_cutoff,),
+        )
+        deleted_expired_sessions = max(0, s_cur.rowcount or 0)
+
         if days > 0:
             cutoff_modifier = f"-{days} days"
             cur = await db.execute(
@@ -721,6 +732,7 @@ async def run_retention_and_maintenance(retention_days: int | None = None, vacuu
         "ok": True,
         "retention_days": days,
         "deleted_messages": deleted_messages,
+        "deleted_expired_sessions": deleted_expired_sessions,
         "deleted_orphan_files": deleted_orphans,
         "vacuumed": vacuum,
         "db_size_bytes": db_size,

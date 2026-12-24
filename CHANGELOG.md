@@ -2,6 +2,19 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.4.2] - 2026-12-24
+
+### Qualité & process (aucun changement fonctionnel)
+
+- **C16 — Purge des sessions expirées** : la maintenance journalière supprime désormais les lignes de `sessions` dont le JWT ne peut plus être valide (créées il y a plus de `TOKEN_TTL_DAYS` + 1 jour) ; le champ `deleted_expired_sessions` figure dans le rapport de maintenance. Purge indépendante de `RETENTION_DAYS`, qui ne concerne que messages et journal d'audit.
+- **D17 — Couverture CI** : `pytest-cov` ajouté (`requirements-dev.txt`) ; le job backend exécute `pytest --cov=app --cov-fail-under=82` et publie le rapport HTML en artefact CI (rétention 14 jours). Couverture actuelle : **86,3 %**.
+- **D18 — Contribution & templates** : nouveau `CONTRIBUTING.md` (environnement dev, conventions code/branches/migrations, process PR, cycle de release) ; templates GitHub : PR (Summary/Changes/Verification/Checklist), issues « Bug report » et « Feature request », `config.yml` renvoyant les vulnérabilités vers la divulgation privée de `SECURITY.md` (issues vides désactivées).
+- **D19 — Lisibilité du dépôt** : badges CI (workflows docker + android), image ghcr.io, Python 3.12 et licence en tête du README ; ajout du fichier `LICENSE` (MIT, déjà déclaré dans `pyproject.toml` mais absent).
+
+### Tests
+
+- 3 nouveaux tests (`tests/test_v142_quality.py`) : purge C16 des sessions expirées (ancienne supprimée, récente conservée), indépendance de la purge vis-à-vis de `RETENTION_DAYS=0`, présence des fichiers D18. Suite complète : **125 tests**.
+
 ## [1.4.1] - 2026-12-24
 
 ### Sécurité
