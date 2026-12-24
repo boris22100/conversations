@@ -12,32 +12,10 @@ from app.main import app
 
 
 @pytest.fixture(scope="module", autouse=True)
-def isolated_v132_db(tmp_path_factory):
-    tmp_dir = tmp_path_factory.mktemp("conv_v132")
-    orig_data = db_mod.DATA_DIR
-    orig_db = db_mod.DB_PATH
-    orig_up = db_mod.UPLOAD_DIR
-    orig_main_db = main_mod.DB_PATH
-    orig_main_up = main_mod.UPLOAD_DIR
+def isolated_v132_db(isolated_db):
+    """Délègue l'isolation BDD à la factory partagée de conftest."""
+    return isolated_db
 
-    db_mod.DATA_DIR = str(tmp_dir)
-    db_mod.DB_PATH = str(tmp_dir / "conversations.db")
-    db_mod.UPLOAD_DIR = str(tmp_dir / "uploads")
-    main_mod.DB_PATH = db_mod.DB_PATH
-    main_mod.UPLOAD_DIR = db_mod.UPLOAD_DIR
-
-    # Les buckets de rate-limit sont en mémoire et partagés par toute la session
-    # pytest (mêmes clés user_id=1, même IP testclient) — on repart à zéro pour
-    # éviter les 429 inter-modules.
-    common_mod._RATE_BUCKETS.clear()
-
-    yield
-
-    db_mod.DATA_DIR = orig_data
-    db_mod.DB_PATH = orig_db
-    db_mod.UPLOAD_DIR = orig_up
-    main_mod.DB_PATH = orig_main_db
-    main_mod.UPLOAD_DIR = orig_main_up
 
 
 @pytest.fixture(scope="module")

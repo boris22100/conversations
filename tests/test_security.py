@@ -7,27 +7,10 @@ from app.main import app
 
 
 @pytest.fixture(scope="module", autouse=True)
-def isolated_security_db(tmp_path_factory):
-    tmp_dir = tmp_path_factory.mktemp("conv_sec")
-    orig_data = db_mod.DATA_DIR
-    orig_db = db_mod.DB_PATH
-    orig_up = db_mod.UPLOAD_DIR
-    orig_main_db = main_mod.DB_PATH
-    orig_main_up = main_mod.UPLOAD_DIR
+def isolated_security_db(isolated_db):
+    """Délègue l'isolation BDD à la factory partagée de conftest."""
+    return isolated_db
 
-    db_mod.DATA_DIR = str(tmp_dir)
-    db_mod.DB_PATH = str(tmp_dir / "conversations.db")
-    db_mod.UPLOAD_DIR = str(tmp_dir / "uploads")
-    main_mod.DB_PATH = db_mod.DB_PATH
-    main_mod.UPLOAD_DIR = db_mod.UPLOAD_DIR
-
-    yield
-
-    db_mod.DATA_DIR = orig_data
-    db_mod.DB_PATH = orig_db
-    db_mod.UPLOAD_DIR = orig_up
-    main_mod.DB_PATH = orig_main_db
-    main_mod.UPLOAD_DIR = orig_main_up
 
 
 def _make_client():

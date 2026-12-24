@@ -16,16 +16,10 @@ from app.ws import manager, SEND_QUEUE_MAX
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="module", autouse=True)
-def isolated_v140_db(tmp_path_factory):
-    tmp_dir = tmp_path_factory.mktemp("conv_v140")
-    orig = (db_mod.DATA_DIR, db_mod.DB_PATH, db_mod.UPLOAD_DIR, main_mod.DB_PATH, main_mod.UPLOAD_DIR)
-    db_mod.DATA_DIR = str(tmp_dir)
-    db_mod.DB_PATH = str(tmp_dir / "conversations.db")
-    db_mod.UPLOAD_DIR = str(tmp_dir / "uploads")
-    main_mod.DB_PATH = db_mod.DB_PATH
-    main_mod.UPLOAD_DIR = db_mod.UPLOAD_DIR
-    yield
-    db_mod.DATA_DIR, db_mod.DB_PATH, db_mod.UPLOAD_DIR, main_mod.DB_PATH, main_mod.UPLOAD_DIR = orig
+def isolated_v140_db(isolated_db):
+    """Délègue l'isolation BDD à la factory partagée de conftest."""
+    return isolated_db
+
 
 
 @pytest.fixture(scope="module")
