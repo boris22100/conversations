@@ -31,13 +31,21 @@ style:
     active: false
   UnusedPrivateMember:
     active: false
+  UnusedParameter:
+    active: false
   ThrowsCount:
     active: false
   LoopWithTooManyJumpStatements:
     active: false
 
+empty-blocks:
+  EmptyFunctionBlock:
+    active: false
+
 naming:
   FunctionNaming:
+    active: false
+  MatchingDeclarationName:
     active: false
   TopLevelPropertyNaming:
     active: false

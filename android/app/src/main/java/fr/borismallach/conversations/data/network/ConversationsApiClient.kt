@@ -422,9 +422,7 @@ class ConversationsApiClient(
             if (pins.isEmpty()) return null
             val base = normalizeBaseUrl(baseUrlProvider(), allowHttp = false)
             val host = base.toHttpUrlOrNull()?.host
-                ?: throw IllegalStateException(
-                    "Épinglage de certificat activé : l'URL du serveur doit être connue au démarrage.",
-                )
+                ?: error("Épinglage de certificat activé : l'URL du serveur doit être connue au démarrage.")
             return CertificatePinner.Builder().apply {
                 pins.forEach { add(host, it) }
             }.build()
@@ -438,11 +436,8 @@ class ConversationsApiClient(
             } else {
                 "https://$trimmed"
             }
-            val parsed = withScheme.toHttpUrlOrNull()
-                ?: throw IllegalArgumentException("Adresse du serveur invalide.")
-            if (!allowHttp && parsed.scheme != "https") {
-                throw IllegalArgumentException("HTTPS requis pour se connecter au serveur.")
-            }
+            val parsed = requireNotNull(withScheme.toHttpUrlOrNull()) { "Adresse du serveur invalide." }
+            require(allowHttp || parsed.scheme == "https") { "HTTPS requis pour se connecter au serveur." }
             return parsed.toString().trimEnd('/')
         }
     }
