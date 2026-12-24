@@ -58,7 +58,7 @@ def is_placeholder_secret(value: str) -> bool:
 
 def validate_env_secrets() -> None:
     """Refuse de démarrer avec un secret d'exemple (commun #4)."""
-    for name in ("SECRET_KEY", "METRICS_TOKEN", "OIDC_CLIENT_SECRET"):
+    for name in ("SECRET_KEY", "SECRET_KEY_PREVIOUS", "METRICS_TOKEN", "OIDC_CLIENT_SECRET"):
         value = os.getenv(name, "").strip()
         if value and is_placeholder_secret(value):
             raise RuntimeError(
@@ -90,8 +90,31 @@ def _load_secret_key() -> str:
     return new_key
 
 
-SECRET_KEY = _load_secret_key()
+def _load_previous_secret_keys() -> list[str]:
+    """C13 : anciennes clés de signature, utilisées UNIQUEMENT au décodage.
 
+    Permet une rotation de SECRET_KEY sans déconnecter toute l'instance :
+    on pose l'ancienne valeur dans SECRET_KEY_PREVIOUS (plusieurs clés séparées
+    par des virgules pour deux rotations successives), on change SECRET_KEY,
+    puis on retire SECRET_KEY_PREVIOUS après expiration des anciens jetons (7 jours).
+    """
+    raw = os.getenv("SECRET_KEY_PREVIOUS", "")
+    keys: list[str] = []
+    for part in raw.split(","):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        if len(cleaned) < 32 or is_placeholder_secret(cleaned):
+            raise RuntimeError(
+                "SECRET_KEY_PREVIOUS invalide : chaque clé doit contenir au moins 32 "
+                "caractères aléatoires (placeholders et valeurs d'exemple refusés)."
+            )
+        keys.append(cleaned)
+    return keys
+
+
+SECRET_KEY = _load_secret_key()
+_PREVIOUS_SECRET_KEYS = _load_previous_secret_keys()
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
@@ -130,7 +153,74 @@ async def bump_token_version(user_id: int) -> int:
         await db.close()
 
 
-def create_token(user_id: int, username: str, role: str, token_version: int = 0) -> str:
+# ---------------------------------------------------------------------------
+# C11 : sessions par appareil
+# ---------------------------------------------------------------------------
+
+
+async def create_session(user_id: int, ip: str = "", user_agent: str = "", device_label: str = "") -> str:
+    """Crée une ligne de session et renvoie son identifiant (sid)."""
+    sid = secrets.token_urlsafe(24)
+    db = await get_db()
+    try:
+        await db.execute(
+            """
+            INSERT INTO sessions (sid, user_id, ip, user_agent, device_label)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (sid, user_id, ip[:64], user_agent[:256], device_label[:64]),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    return sid
+
+
+async def is_session_valid(user_id: int, sid: str) -> bool:
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "SELECT 1 FROM sessions WHERE sid = ? AND user_id = ?", (sid, user_id)
+        )
+        return await cur.fetchone() is not None
+    finally:
+        await db.close()
+
+
+async def revoke_session(user_id: int, sid: str) -> bool:
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "DELETE FROM sessions WHERE sid = ? AND user_id = ?", (sid, user_id)
+        )
+        await db.commit()
+        return cur.rowcount > 0
+    finally:
+        await db.close()
+
+
+async def revoke_all_sessions(user_id: int, except_sid: str | None = None) -> int:
+    db = await get_db()
+    try:
+        if except_sid:
+            cur = await db.execute(
+                "DELETE FROM sessions WHERE user_id = ? AND sid != ?", (user_id, except_sid)
+            )
+        else:
+            cur = await db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        await db.commit()
+        return cur.rowcount
+    finally:
+        await db.close()
+
+
+def create_token(
+    user_id: int,
+    username: str,
+    role: str,
+    token_version: int = 0,
+    sid: str = "",
+) -> str:
     payload = {
         "sub": str(user_id),
         "username": username,
@@ -138,17 +228,32 @@ def create_token(user_id: int, username: str, role: str, token_version: int = 0)
         "tver": int(token_version),
         "exp": datetime.now(timezone.utc) + timedelta(days=TOKEN_TTL_DAYS),
     }
+    if sid:
+        payload["sid"] = sid
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
-def decode_token(token: str) -> dict | None:
+def _decode_with_key(token: str, key: str) -> dict | None:
     try:
-        data = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options={"require": ["exp", "sub"]})
+        data = jwt.decode(token, key, algorithms=[ALGORITHM], options={"require": ["exp", "sub"]})
         data["id"] = int(data["sub"])
         data["tver"] = int(data.get("tver", 0))
+        data["sid"] = str(data.get("sid", ""))
         return data
     except (jwt.PyJWTError, ValueError, TypeError):
         return None
+
+
+def decode_token(token: str) -> dict | None:
+    """Décode un JWT avec la clé courante, puis les clés précédentes (C13, rotation)."""
+    data = _decode_with_key(token, SECRET_KEY)
+    if data is not None:
+        return data
+    for old_key in _PREVIOUS_SECRET_KEYS:
+        data = _decode_with_key(token, old_key)
+        if data is not None:
+            return data
+    return None
 
 
 def _extract_bearer(auth_header: str | None) -> str | None:
@@ -195,9 +300,15 @@ async def get_current_user(request: Request) -> dict:
     # K5 : un jeton émis avant une déconnexion / rotation de secret de session est révoqué.
     if int(row["token_version"]) != int(token_data.get("tver", 0)):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session révoquée")
+    # C11 : si le jeton porte un sid, la session doit encore exister (logout par appareil,
+    # révocation sélective). Les jetons legacy sans sid restent acceptés (grace de migration).
+    sid = token_data.get("sid", "")
+    if sid and not await is_session_valid(token_data["id"], sid):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session révoquée")
     return {
         "id": row["id"],
         "username": row["username"],
         "role": row["role"],
         "totp_enabled": bool(row["totp_enabled"]),
+        "sid": sid,
     }

@@ -14,7 +14,7 @@ import httpx
 import jwt
 
 from .. import database as db_mod
-from ..auth import ALGORITHM, COOKIE_SECURE, SECRET_KEY, create_token, hash_password
+from ..auth import ALGORITHM, COOKIE_SECURE, SECRET_KEY, create_session, create_token, hash_password
 from ..services.common import (
     check_rate_limit,
     format_avatar_url,
@@ -456,7 +456,10 @@ async def oidc_callback(
         resp = RedirectResponse(url=f"{MOBILE_OIDC_REDIRECT}?{urlencode({'code': exchange_code})}", status_code=302)
         resp.delete_cookie(OIDC_STATE_COOKIE)
         return resp
-    token = create_token(user_id, username, user_role, int(tv_row["token_version"]) if tv_row else 0)
+    sid = await create_session(user_id, client_ip, request.headers.get("user-agent", ""))
+    token = create_token(
+        user_id, username, user_role, int(tv_row["token_version"]) if tv_row else 0, sid=sid
+    )
     resp = RedirectResponse(url="/", status_code=302)
     resp.delete_cookie(OIDC_STATE_COOKIE)
     set_auth_cookie(resp, token)
@@ -487,7 +490,12 @@ async def oidc_mobile_exchange(payload: OidcMobileExchangePayload, request: Requ
     if not row:
         raise HTTPException(401, "Compte introuvable.")
 
-    token = create_token(int(row["id"]), row["username"], row["role"], int(row["token_version"]))
+    sid = await create_session(
+        int(row["id"]), client_ip, request.headers.get("user-agent", "")
+    )
+    token = create_token(
+        int(row["id"]), row["username"], row["role"], int(row["token_version"]), sid=sid
+    )
     return {
         "access_token": token,
         "token_type": "bearer",

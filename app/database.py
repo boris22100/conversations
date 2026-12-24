@@ -1,12 +1,15 @@
+import logging
 import os
 import aiosqlite
 
 DATA_DIR = os.getenv("DATA_DIR", "/data")
+
+logger = logging.getLogger(__name__)
 DB_PATH = os.path.join(DATA_DIR, "conversations.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 AVATAR_DIR = os.path.join(DATA_DIR, "avatars")
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 COLUMN_MIGRATIONS: list[tuple[int, str, list[tuple[str, str, str]]]] = [
     (
@@ -170,6 +173,23 @@ SQL_MIGRATIONS: list[tuple[int, str, str]] = [
         """,
     ),
     (
+        11,
+        "Table sessions (sessions par appareil, C11)",
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            sid TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+            ip TEXT NOT NULL DEFAULT '',
+            user_agent TEXT NOT NULL DEFAULT '',
+            device_label TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+        """,
+    ),
+    (
         9,
         "Table unifiedpush_subscriptions (notifications push Android UnifiedPush)",
         """
@@ -300,6 +320,18 @@ async def init_db():
             );
 
             CREATE INDEX IF NOT EXISTS idx_up_subs_user ON unifiedpush_subscriptions(user_id);
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                sid TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+                ip TEXT NOT NULL DEFAULT '',
+                user_agent TEXT NOT NULL DEFAULT '',
+                device_label TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
             CREATE TABLE IF NOT EXISTS space_members (
                 space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
@@ -504,6 +536,17 @@ async def init_db():
         fts_cnt = (await (await db.execute("SELECT COUNT(*) as c FROM messages_fts_docsize")).fetchone())["c"]
         if msg_cnt > 0 and fts_cnt == 0:
             await db.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild');")
+
+        # B9 : vérification d'intégrité au démarrage (rapide, ne bloque pas sur les grosses bases
+        # comme integrity_check complet ; le contrôle complet tourne dans la maintenance journalière).
+        qc_cur = await db.execute("PRAGMA quick_check(20);")
+        qc_row = await qc_cur.fetchone()
+        if not qc_row or (qc_row[0] != "ok"):
+            problems = []
+            while qc_row and len(problems) < 20:
+                problems.append(str(qc_row[0]))
+                qc_row = await qc_cur.fetchone()
+            logger.error("SQLite quick_check KO au démarrage : %s", "; ".join(problems))
 
         await db.commit()
     finally:

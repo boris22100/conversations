@@ -10,7 +10,8 @@
 - **Sondages & visio** : sondages natifs en direct et lancement de salle Jitsi Meet.
 - **Interface sobre** : thèmes **Sombre** et **Clair**, icônes SVG monochromes et mise en page responsive bureau/mobile.
 - **Sécurité & souveraineté** : exécution non-root (`UID 1000`), `bcrypt`, 2FA TOTP (RFC 6238) avec codes de secours, SSO OpenID Connect (PKCE `S256`), export RGPD, suppression de compte, rétention configurable et journal d'audit.
-- **Intégrations & suivi** : webhooks entrants (natif, *Maintenant*, Discord/Slack), webhooks sortants HMAC-SHA256, `/healthz` et métriques Prometheus (`/metrics`).
+- **Intégrations & suivi** : webhooks entrants (natif, *Maintenant*, Discord/Slack), webhooks sortants HMAC-SHA256, sondes `/livez` + `/readyz` + `/healthz` et métriques Prometheus (`/metrics`).
+- **Sessions par appareil** : liste et révocation des appareils connectés (`GET /api/profile/sessions`, `DELETE /api/profile/sessions/{sid}`, `POST /api/profile/sessions/revoke-others`) — voir `OPERATIONS.md` pour l'exploitation (sauvegardes, rotation de `SECRET_KEY`, VAPID, incidents).
 
 ## Installation
 
@@ -83,7 +84,8 @@ Chaque requête porte un identifiant de corrélation : l'en-tête `X-Request-ID`
 | Variable | Défaut | Description |
 | :--- | :--- | :--- |
 | `DATA_DIR` | `/data` | Répertoire persistant (`conversations.db`, `uploads/`, `avatars/`, clés). |
-| `SECRET_KEY` | *(auto)* | Clé JWT HS256 (min. 32 caractères). Générée dans `/data/.secret_key` au premier démarrage si absente ; les valeurs d'exemple sont refusées. |
+| `SECRET_KEY` | *(auto)* | Clé JWT HS256 (min. 32 caractères). Générée dans `/data/.secret_key` au premier démarrage si absente ; les valeurs d'exemple sont refusées. Rotation sans déconnexion générale : voir `OPERATIONS.md` § 2. |
+| `SECRET_KEY_PREVIOUS` | *(vide)* | Ancienne(s) clé(s) JWT (séparées par des virgules), utilisées uniquement au décodage pendant une rotation (7 jours max, durée de vie des jetons). |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | IP(s) de confiance pour `X-Forwarded-For` derrière un reverse proxy. |
 | `COOKIE_SECURE` | `true` | Attribut `Secure` sur les cookies (`false` uniquement en HTTP local). |
 | `PIN_ROLE` | `member` | Rôle autorisé à épingler (`member` ou `admin`). |

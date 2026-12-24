@@ -44,6 +44,8 @@ def _request_id_log_record_factory(*args, **kwargs):
 
 logging.setLogRecordFactory(_request_id_log_record_factory)
 
+logger = logging.getLogger(__name__)
+
 
 async def _periodic_maintenance_loop():
     try:
@@ -53,6 +55,27 @@ async def _periodic_maintenance_loop():
                 await run_retention_and_maintenance(vacuum=False)
             except Exception:
                 pass
+            # B9 : contrôle d'intégrité SQLite journalier (integrity_check complet,
+            # plus exhaustif que le quick_check du démarrage).
+            try:
+                from . import database as db_mod
+
+                db = await db_mod.get_db()
+                try:
+                    cur = await db.execute("PRAGMA integrity_check(20);")
+                    first = await cur.fetchone()
+                    if not first or first[0] != "ok":
+                        problems = [str(first[0]) if first else "unknown"]
+                        while len(problems) < 20:
+                            row = await cur.fetchone()
+                            if not row:
+                                break
+                            problems.append(str(row[0]))
+                        logger.error("SQLite integrity_check KO : %s", "; ".join(problems))
+                finally:
+                    await db.close()
+            except Exception:
+                logger.exception("integrity_check journalier en échec")
             await asyncio.sleep(86400)
     except asyncio.CancelledError:
         pass
@@ -191,6 +214,42 @@ app.include_router(webhooks.router)
 app.include_router(admin.router)
 app.include_router(observability.router)
 app.include_router(ws_router.router)
+
+
+# ---------------------------------------------------------------------------
+# B8 : sondes de vivacité et de préparation (orchestration / supervision)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/livez")
+async def livez():
+    """Process vivant, sans dépendance externe — utilisé par le redémarrage auto."""
+    return {"ok": True}
+
+
+@app.get("/readyz")
+async def readyz():
+    """Prêt à servir : la BDD répond et le schéma est à la version attendue."""
+    from . import database as db_mod
+    from .database import SCHEMA_VERSION
+
+    try:
+        db = await db_mod.get_db()
+        try:
+            cur = await db.execute("SELECT 1;")
+            await cur.fetchone()
+            ver_cur = await db.execute("PRAGMA user_version;")
+            version = int((await ver_cur.fetchone())[0])
+        finally:
+            await db.close()
+        if version != SCHEMA_VERSION:
+            return JSONResponse(
+                {"ok": False, "reason": "schema_version", "expected": SCHEMA_VERSION, "actual": version},
+                status_code=503,
+            )
+        return {"ok": True}
+    except Exception:
+        return JSONResponse({"ok": False, "reason": "database"}, status_code=503)
 
 
 @app.get("/.well-known/assetlinks.json")
