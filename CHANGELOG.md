@@ -2,6 +2,29 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.4.1] - 2026-12-24
+
+### Sécurité
+
+- **Sessions par appareil (C11)** : nouvelle table `sessions` (migration v11) — chaque connexion (register, login, SSO OIDC, échange mobile) crée une session identifiée (`sid`) portée dans le JWT. La déconnexion ne révoque plus que l'appareil courant (les autres restent connectées) ; les jetons legacy sans `sid` restent acceptés (grace de migration, aucun débranchement au déploiement).
+  - `GET /api/profile/sessions` : liste des appareils connectés (IP, user-agent, dates, session courante marquée).
+  - `DELETE /api/profile/sessions/{sid}` : révoque un appareil distant (la session courante passe par `/api/auth/logout`).
+  - `POST /api/profile/sessions/revoke-others` : déconnecte tous les autres appareils.
+  - Le changement de mot de passe et l'activation/désactivation du 2FA conservent la révocation globale (tous les appareils) et émettent un nouveau jeton avec le même `sid`. La WebSocket vérifie la session à la connexion et met à jour `last_seen_at`.
+- **Rotation de `SECRET_KEY` sans déconnexion générale (C13)** : nouvelle variable `SECRET_KEY_PREVIOUS` (clé(s) précédente(s), séparées par des virgules) utilisée **uniquement au décodage** des JWT — changez la clé principale, gardez l'ancienne 7 jours, retirez-la ensuite. Validation au démarrage (≥ 32 caractères, placeholders refusés) incluse dans `validate_env_secrets`.
+- **Rate-limit du handshake WebSocket (C15)** : 30 connexions / 60 s par IP avant accept — borne le coût des reconnexions en rafale et des tentatives de DoS (refus code 1013).
+
+### Exploitation
+
+- **Sondes de santé (B8)** : `GET /livez` (process vivant, sans dépendance) et `GET /readyz` (BDD répond + schéma à la version attendue, 503 sinon) — `/healthz` inchangé pour compatibilité.
+- **Intégrité SQLite (B9)** : `PRAGMA quick_check` au démarrage et `PRAGMA integrity_check` complet dans la boucle de maintenance journalière (anomalies loggées en ERROR) ; test CI de roundtrip sauvegarde (`_run_sqlite_backup`) → restauration → `init_db` → requêtes.
+- **Guide d'exploitation (B10)** : nouveau `OPERATIONS.md` — sauvegarde/restauration (WAL-safe), rotation `SECRET_KEY` sans déconnexion, rotation VAPID, sondes, corrélation d'incidents via `X-Request-ID`, tableau des incidents courants.
+- **SBOM + signature d'image (C14)** : la release GitHub embarque le SBOM de l'image Docker (CycloneDX + SPDX via syft, avec SHA256SUMS) et l'image publiée est **signée cosign keyless** (Fulcio/Rekor) ; nouveau `.github/dependabot.yml` (pip, github-actions, docker, gradle, hebdomadaire).
+
+### Tests
+
+- 12 nouveaux tests (`tests/test_v141_hardening.py`) : migration v11 (table + cascade FK), sessions par appareil (logout mono-appareil, révocation ciblée, revoke-others), jeton legacy sans `sid` accepté, rotation `SECRET_KEY_PREVIOUS` (sous-processus, y compris refus des placeholders), sondes B8 (200 + 503 schéma), roundtrip backup/restauration, rate-limit handshake WS. Suite complète : **122 tests**.
+
 ## [1.4.0] - 2026-12-24
 
 ### Fiabilité de la livraison temps réel (Phase A — aucune nouvelle feature visible)

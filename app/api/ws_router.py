@@ -21,6 +21,15 @@ router = APIRouter()
 
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    # C15 : rate-limit du handshake par IP (avant accept) — borne le coût des
+    # connexions répétées (DoS) et des reconnexions en rafale.
+    client_ip = ws.client.host if ws.client else "unknown"
+    if not check_rate_limit(f"ws:auth:{client_ip}", 30, 60):
+        try:
+            await ws.close(code=1013)
+        except Exception:
+            pass
+        return
     token = extract_ws_token(ws)
     user = decode_token(token) if token else None
     if not user:
@@ -39,6 +48,17 @@ async def websocket_endpoint(ws: WebSocket):
         if int(row["token_version"]) != int(user.get("tver", 0)):
             await ws.close(code=1008)
             return
+        # C11 : si le jeton porte un sid, la session doit encore exister.
+        sid = user.get("sid", "")
+        if sid:
+            s_cur = await db.execute(
+                "SELECT 1 FROM sessions WHERE sid = ? AND user_id = ?", (sid, user["id"])
+            )
+            if await s_cur.fetchone() is None:
+                await ws.close(code=1008)
+                return
+            await db.execute("UPDATE sessions SET last_seen_at = datetime('now') WHERE sid = ?", (sid,))
+            await db.commit()
         pref_status = row["status"]
     finally:
         await db.close()

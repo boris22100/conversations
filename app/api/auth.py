@@ -15,10 +15,13 @@ from .. import database as db_mod
 from ..auth import (
     COOKIE_NAME,
     bump_token_version,
+    create_session,
     create_token,
     decode_token,
     get_current_user,
     hash_password,
+    revoke_all_sessions,
+    revoke_session,
     verify_password_async,
     verify_password_or_dummy,
     extract_request_token,
@@ -178,7 +181,12 @@ async def register(payload: AuthPayload, request: Request, response: Response):
 
         await log_audit_event(db, user_id, username, "auth.register", "user", user_id, f"Création de compte ({role})", client_ip)
         await db.commit()
-        token = create_token(user_id, username, role)
+        sid = await create_session(
+            user_id,
+            request.client.host if request.client else "unknown",
+            request.headers.get("user-agent", ""),
+        )
+        token = create_token(user_id, username, role, 0, sid=sid)
         set_auth_cookie(response, token)
         res = {
             "id": user_id,
@@ -269,7 +277,12 @@ async def login(payload: AuthPayload, request: Request, response: Response):
         clear_rate_key(fail_key)
         await log_audit_event(db, user["id"], user["username"], "auth.login", "user", user["id"], "Connexion locale", client_ip)
         await db.commit()
-        token = create_token(user["id"], user["username"], user["role"], int(user["token_version"]))
+        sid = await create_session(
+            user["id"], client_ip, request.headers.get("user-agent", "")
+        )
+        token = create_token(
+            user["id"], user["username"], user["role"], int(user["token_version"]), sid=sid
+        )
         set_auth_cookie(response, token)
         res = {
             "id": user["id"],
@@ -300,7 +313,13 @@ async def logout(request: Request, response: Response):
         token_data = decode_token(token)
         if token_data:
             try:
-                await bump_token_version(token_data["id"])
+                sid = token_data.get("sid", "")
+                if sid:
+                    # C11 : déconnexion par appareil — seule la session présentée est révoquée.
+                    await revoke_session(token_data["id"], sid)
+                else:
+                    # Jeton legacy sans sid : révocation globale (comportement K5 d'origine).
+                    await bump_token_version(token_data["id"])
             except Exception:
                 pass
     response.delete_cookie(COOKIE_NAME)
@@ -325,6 +344,66 @@ async def me(user: dict = Depends(get_current_user)):
         return data
     finally:
         await db.close()
+
+
+# ---------------------------------------------------------------------------
+# C11 : gestion des sessions par appareil
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/profile/sessions")
+async def list_sessions(user: dict = Depends(get_current_user)):
+    db = await db_mod.get_db()
+    try:
+        cur = await db.execute(
+            """
+            SELECT sid, created_at, last_seen_at, ip, user_agent, device_label
+            FROM sessions WHERE user_id = ? ORDER BY created_at DESC
+            """,
+            (user["id"],),
+        )
+        rows = await cur.fetchall()
+    finally:
+        await db.close()
+    current_sid = user.get("sid", "")
+    return {
+        "sessions": [
+            {
+                "sid": r["sid"],
+                "current": bool(current_sid) and r["sid"] == current_sid,
+                "created_at": r["created_at"],
+                "last_seen_at": r["last_seen_at"],
+                "ip": r["ip"],
+                "user_agent": r["user_agent"],
+                "device_label": r["device_label"],
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.delete("/api/profile/sessions/{sid}")
+async def delete_session(sid: str, user: dict = Depends(get_current_user)):
+    if not check_rate_limit(f"sessions:{user['id']}", 30, 60):
+        raise HTTPException(429, "Trop de requêtes. Réessaie dans une minute.")
+    if sid and sid == user.get("sid", ""):
+        raise HTTPException(
+            400,
+            "Utilisez /api/auth/logout pour déconnecter l'appareil courant.",
+        )
+    revoked = await revoke_session(user["id"], sid)
+    if not revoked:
+        raise HTTPException(404, "Session introuvable.")
+    return {"ok": True, "revoked": sid}
+
+
+@router.post("/api/profile/sessions/revoke-others")
+async def revoke_other_sessions(user: dict = Depends(get_current_user)):
+    if not check_rate_limit(f"sessions:{user['id']}", 30, 60):
+        raise HTTPException(429, "Trop de requêtes. Réessaie dans une minute.")
+    current_sid = user.get("sid", "")
+    revoked = await revoke_all_sessions(user["id"], except_sid=current_sid or None)
+    return {"ok": True, "revoked": revoked}
 
 
 @router.post("/api/profile/2fa/setup")
@@ -386,7 +465,10 @@ async def verify_2fa(payload: TotpVerifyPayload, user: dict = Depends(get_curren
         await db.commit()
         # K5 : rotation de session à l'activation du 2FA (les autres sessions sont révoquées).
         new_version = await bump_token_version(user["id"])
-        set_auth_cookie(response, create_token(user["id"], user["username"], user["role"], new_version))
+        set_auth_cookie(
+            response,
+            create_token(user["id"], user["username"], user["role"], new_version, sid=user.get("sid", "")),
+        )
         await manager.broadcast_all({"type": "channels_refresh"})
         return {"ok": True, "totp_enabled": True, "backup_codes": plain_codes}
     finally:
@@ -410,7 +492,10 @@ async def disable_2fa(payload: TotpDisablePayload, user: dict = Depends(get_curr
         await db.commit()
         # K5 : rotation de session à la désactivation du 2FA.
         new_version = await bump_token_version(user["id"])
-        set_auth_cookie(response, create_token(user["id"], user["username"], user["role"], new_version))
+        set_auth_cookie(
+            response,
+            create_token(user["id"], user["username"], user["role"], new_version, sid=user.get("sid", "")),
+        )
         await manager.broadcast_all({"type": "channels_refresh"})
         return {"ok": True, "totp_enabled": False}
     finally:
@@ -540,7 +625,10 @@ async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_curren
         # et une session fraîche est réémise pour la requête courante.
         if password_changed:
             new_version = await bump_token_version(user["id"])
-            set_auth_cookie(response, create_token(user["id"], user["username"], user["role"], new_version))
+            set_auth_cookie(
+            response,
+            create_token(user["id"], user["username"], user["role"], new_version, sid=user.get("sid", "")),
+        )
     finally:
         await db.close()
 
