@@ -551,7 +551,7 @@ fun ChatScreen(
                                         onCycleVoiceSpeed = voicePlayer::cycleSpeed,
                                         onOpenAttachment = { att ->
                                             scope.launch {
-                                                downloadAndOpenAttachment(context, att, viewModel::downloadAttachmentBytes)
+                                                downloadAndOpenAttachment(context, att, viewModel.attachmentFileDownloader())
                                                     .onFailure { err -> viewModel.showError(err.localizedMessage ?: "Ouverture du fichier impossible.") }
                                             }
                                         },
