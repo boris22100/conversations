@@ -23,7 +23,7 @@ private const val JPEG_QUALITY = 85
 
 fun sanitizeAttachmentFilename(raw: String, fallback: String = "fichier"): String {
     val cleaned = raw
-        .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_")
+        .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]"), "_")
         .trim()
         .trim('.')
     return if (cleaned.isEmpty() || cleaned.all { it == '_' || it == '.' }) fallback else cleaned.take(120)
