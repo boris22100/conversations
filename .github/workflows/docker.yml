@@ -215,14 +215,18 @@ jobs:
           fi
 
       # C14 : SBOM de l'image publiée, attaché à la release.
+      # NB : le job docker pousse l'image avec le semver SANS préfixe « v »
+      # (metadata-action type=semver,pattern={{version}}), d'où VER="${TAG#v}".
       - name: Install syft
         uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2 # v0.24.4
 
       - name: Generate SBOM (syft)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+          TAG: ${{ github.ref_name }}
         run: |
+          IMAGE="ghcr.io/${{ github.repository }}:${TAG#v}"
+          echo "SBOM de $IMAGE"
           mkdir -p /tmp/sbom
           syft "$IMAGE" -o cyclonedx-json=/tmp/sbom/sbom.cdx.json
           syft "$IMAGE" -o spdx-json=/tmp/sbom/sbom.spdx.json
@@ -236,5 +240,7 @@ jobs:
       # cosign verify ghcr.io/boris22100/conversations:vX.Y.Z --certificate-identity-regexp ... )
       - name: Sign image (cosign keyless)
         env:
-          IMAGE: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
-        run: cosign sign --yes "$IMAGE"
+          TAG: ${{ github.ref_name }}
+        run: |
+          IMAGE="ghcr.io/${{ github.repository }}:${TAG#v}"
+          cosign sign --yes "$IMAGE"
