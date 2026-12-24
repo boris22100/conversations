@@ -298,10 +298,13 @@ def test_strict_csp_without_unsafe_inline_script():
         script_directive = next((d.strip() for d in csp.split(";") if d.strip().startswith("script-src")), "")
         assert "'unsafe-inline'" not in script_directive
 
-    js_code = Path("app/static/app.js").read_text(encoding="utf-8")
     html_code = Path("app/static/index.html").read_text(encoding="utf-8")
-    assert "onclick=" not in js_code
     assert "onclick=" not in html_code
+    app_dir = Path("app/static/app")
+    js_files = sorted(app_dir.glob("*.js"))
+    assert len(js_files) >= 9, f"modules JS manquants : {js_files}"
+    for js in js_files:
+        assert "onclick=" not in js.read_text(encoding="utf-8"), f"onclick= inline dans {js}"
 
 def test_oidc_no_silent_username_takeover_and_header_only_metrics(monkeypatch, tmp_path):
     import app.api.oidc as oidc_mod

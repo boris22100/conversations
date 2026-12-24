@@ -941,7 +941,8 @@ def test_static_assets_cache_busting_matches_app_version():
         ver = client.get("/healthz").json()["version"]
         html = client.get("/").text
         assert f"/static/styles.css?v={ver}" in html
-        assert f"/static/app.js?v={ver}" in html
+        for mod in ("00-base", "10-auth", "20-app", "30-ws", "40-outbox", "50-modals", "60-push", "70-extras", "80-features"):
+            assert f"/static/app/{mod}.js?v={ver}" in html, f"tag script manquant : {mod}"
 
 def test_v070_channel_mute_media_gallery_pin_role_and_author_search(monkeypatch, tmp_path):
     import asyncio

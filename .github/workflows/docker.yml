@@ -43,7 +43,8 @@ jobs:
           node-version: "22"
 
       - name: Check JS syntax
-        run: node --check app/static/app.js
+        run: |
+          for f in app/static/app/*.js; do node --check "$f"; done
 
       - name: Build Tailwind CSS standalone
         run: |
