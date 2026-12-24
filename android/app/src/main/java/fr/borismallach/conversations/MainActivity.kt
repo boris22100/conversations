@@ -2,13 +2,17 @@ package fr.borismallach.conversations
 
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,12 +44,16 @@ import fr.borismallach.conversations.ui.chat.ChatViewModel
 import fr.borismallach.conversations.ui.theme.ConversationsTheme
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val tokenStore by lazy { SecureTokenStore(applicationContext) }
 
     private val authViewModel: AuthViewModel by viewModels {
         AuthViewModel.factory(tokenStore)
     }
+
+    // A5 : verrou local biométrique / verrou d'écran — réinitialisé à chaque arrêt
+    // de l'activité (retour à l'écran d'accueil, écran éteint, basculement d'app).
+    private var isLocked by mutableStateOf(false)
 
     private var pendingNotificationTarget by mutableStateOf<Pair<Int, Int>?>(null)
     private var pendingSharedText by mutableStateOf<String?>(null)
@@ -54,6 +62,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NotificationHelper.ensureChannels(applicationContext)
+        isLocked = tokenStore.biometricLockEnabled && tokenStore.getAccessToken() != null
+        lifecycle.addObserver(
+            androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (
+                    event == Lifecycle.Event.ON_STOP &&
+                    tokenStore.biometricLockEnabled &&
+                    tokenStore.getAccessToken() != null
+                ) {
+                    isLocked = true
+                }
+            },
+        )
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
@@ -69,8 +89,8 @@ class MainActivity : ComponentActivity() {
                 authViewModel.bootstrap()
             }
 
-            LaunchedEffect(uiState.screenSecurityEnabled) {
-                if (uiState.screenSecurityEnabled) {
+            LaunchedEffect(uiState.screenSecurityEnabled, isLocked) {
+                if (uiState.screenSecurityEnabled || isLocked) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -89,7 +109,13 @@ class MainActivity : ComponentActivity() {
             ConversationsTheme(darkTheme = uiState.darkTheme) {
                 val toolbarArgb = ConversationsTheme.palette.bgSidebar.toArgb()
 
-                when (uiState.route) {
+                if (isLocked) {
+                    BiometricLockScreen(
+                        darkTheme = uiState.darkTheme,
+                        onUnlockRequest = { showBiometricPrompt() },
+                    )
+                    LaunchedEffect(Unit) { showBiometricPrompt() }
+                } else when (uiState.route) {
                     AppRoute.BOOTING -> BootingScreen()
 
                     AppRoute.SERVER_SELECT -> ServerSelectScreen(
@@ -240,6 +266,13 @@ class MainActivity : ComponentActivity() {
                                 },
                                 screenSecurityEnabled = uiState.screenSecurityEnabled,
                                 onToggleScreenSecurity = authViewModel::setScreenSecurity,
+                                biometricLockEnabled = uiState.biometricLockEnabled,
+                                biometricAvailable = isBiometricAvailable(),
+                                onToggleBiometricLock = { enabled ->
+                                    if (!enabled || isBiometricAvailable()) {
+                                        authViewModel.setBiometricLock(enabled)
+                                    }
+                                },
                                 onChangeServer = {
                                     chatViewModel.disconnect()
                                     NotificationHelper.clearAllStackedHistory()
@@ -266,6 +299,57 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    /** A5 : un moyen d'authentification (biométrie ou verrou d'écran) est-il configuré ? */
+    private fun isBiometricAvailable(): Boolean {
+        val mgr = BiometricManager.from(this)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            mgr.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            mgr.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
+        }
+    }
+
+    private fun showBiometricPrompt() {
+        if (!isBiometricAvailable()) {
+            // Le verrou d'écran a été retiré : sans moyen d'authentification, on ne
+            // peut pas tenir l'utilisateur hors de l'app — on désactive le réglage.
+            tokenStore.biometricLockEnabled = false
+            authViewModel.setBiometricLock(false)
+            isLocked = false
+            return
+        }
+        val promptInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Conversations est verrouillé")
+                .setSubtitle("Authentifiez-vous pour accéder à vos messages.")
+                .setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                )
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Conversations est verrouillé")
+                .setSubtitle("Authentifiez-vous pour accéder à vos messages.")
+                .setDeviceCredentialAllowed(true)
+                .build()
+        }
+        BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    isLocked = false
+                }
+            },
+        ).authenticate(promptInfo)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

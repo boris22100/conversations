@@ -123,6 +123,9 @@ fun ChatScreen(
     onToggleDiscreetNotifications: (Boolean) -> Unit = {},
     screenSecurityEnabled: Boolean = false,
     onToggleScreenSecurity: (Boolean) -> Unit = {},
+    biometricLockEnabled: Boolean = false,
+    biometricAvailable: Boolean = false,
+    onToggleBiometricLock: (Boolean) -> Unit = {},
     onChangeServer: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -658,6 +661,9 @@ fun ChatScreen(
             onDisableTotp = viewModel::disableTotp,
             screenSecurityEnabled = screenSecurityEnabled,
             onToggleScreenSecurity = onToggleScreenSecurity,
+            biometricLockEnabled = biometricLockEnabled,
+            biometricAvailable = biometricAvailable,
+            onToggleBiometricLock = onToggleBiometricLock,
             onDismiss = { viewModel.openProfileModal(false) },
         )
     }

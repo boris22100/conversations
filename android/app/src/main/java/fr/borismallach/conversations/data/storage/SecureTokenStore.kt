@@ -86,6 +86,10 @@ class SecureTokenStore(context: Context) : SessionStorage {
         get() = prefs.getBoolean(KEY_SCREEN_SECURITY, false)
         set(value) = prefs.edit().putBoolean(KEY_SCREEN_SECURITY, value).apply()
 
+    override var biometricLockEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BIOMETRIC_LOCK, false)
+        set(value) = prefs.edit().putBoolean(KEY_BIOMETRIC_LOCK, value).apply()
+
     override var lastSpaceId: Int
         get() = prefs.getInt(KEY_LAST_SPACE_ID, 1)
         set(value) = prefs.edit().putInt(KEY_LAST_SPACE_ID, value).apply()
@@ -290,6 +294,7 @@ class SecureTokenStore(context: Context) : SessionStorage {
         private const val KEY_UP_AUTH_ENC = "up_auth_enc"
         private const val KEY_DISCREET_NOTIFS = "discreet_notifs"
         private const val KEY_SCREEN_SECURITY = "screen_security_flag_secure"
+        private const val KEY_BIOMETRIC_LOCK = "biometric_lock_enabled"
         private const val KEY_LAST_SPACE_ID = "last_space_id"
         private const val KEY_LAST_CHANNEL_ID = "last_channel_id"
         private const val KEY_OUTBOX_LEGACY = "offline_outbox_json"

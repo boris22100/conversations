@@ -16,6 +16,9 @@ interface SessionStorage {
     var screenSecurityEnabled: Boolean
         get() = false
         set(_) {}
+    var biometricLockEnabled: Boolean
+        get() = false
+        set(_) {}
     var lastSpaceId: Int
     var lastChannelId: Int
     var outboxJson: String
