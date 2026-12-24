@@ -43,7 +43,7 @@ class Lot131BNotificationsTest {
             endpoint = "https://ntfy.example.org/up-e2e",
             deviceLabel = "Pixel 11 Pro",
             p256dh = "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
-            auth = "tBHItJI5svbpez7KI4CCXg",
+            auth = "test_auth_secret_dummy",
             discreet = true,
         )
 
@@ -52,7 +52,7 @@ class Lot131BNotificationsTest {
         val body = req.body.readUtf8()
         assertTrue(body.contains("p256dh"))
         assertTrue(body.contains("BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM"))
-        assertTrue(body.contains("tBHItJI5svbpez7KI4CCXg"))
+        assertTrue(body.contains("test_auth_secret_dummy"))
         assertTrue(body.contains("\"discreet\":true"))
     }
 

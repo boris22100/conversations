@@ -1,0 +1,2 @@
+# Faux positif : vecteur de test public RFC 8291 dans Lot131BNotificationsTest.kt
+08acc8caed4c6943a106cf02cd1bda90caa38261:android/app/src/test/java/fr/borismallach/conversations/push/Lot131BNotificationsTest.kt:generic-api-key:46
