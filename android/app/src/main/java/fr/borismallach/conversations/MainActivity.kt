@@ -33,6 +33,7 @@ import fr.borismallach.conversations.push.UnifiedPushManager
 import fr.borismallach.conversations.security.purgeLocalMediaCaches
 import fr.borismallach.conversations.sync.OutboxWorkScheduler
 import fr.borismallach.conversations.ui.auth.AppRoute
+import fr.borismallach.conversations.ui.auth.BiometricLockScreen
 import fr.borismallach.conversations.ui.auth.AuthCredentialsScreen
 import fr.borismallach.conversations.ui.auth.AuthViewModel
 import fr.borismallach.conversations.ui.auth.BootingScreen
