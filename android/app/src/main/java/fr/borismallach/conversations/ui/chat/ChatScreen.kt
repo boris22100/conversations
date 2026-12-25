@@ -109,6 +109,8 @@ import fr.borismallach.conversations.push.UnifiedPushStatusBus
 import fr.borismallach.conversations.security.openSafeExternalUrl
 import fr.borismallach.conversations.ui.icons.AppIcons
 import fr.borismallach.conversations.ui.theme.ConversationsTheme
+import fr.borismallach.conversations.ui.theme.conversationsScreenBackground
+import fr.borismallach.conversations.ui.theme.glassSurface
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -310,7 +312,7 @@ fun ChatScreen(
         drawerContent = {
             ModalDrawerSheet(
                 modifier = Modifier.width(300.dp),
-                drawerContainerColor = p.bgSidebar,
+                drawerContainerColor = p.glassSurface,
                 drawerContentColor = p.textMain,
             ) {
                 SidebarContent(
@@ -363,7 +365,8 @@ fun ChatScreen(
         },
     ) {
         Scaffold(
-            containerColor = p.bgMain,
+            modifier = Modifier.conversationsScreenBackground(p),
+            containerColor = Color.Transparent,
             topBar = {
                 ChatTopBar(
                     channel = state.currentChannel,
@@ -1205,7 +1208,7 @@ private fun ChatTopBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(p.bgSidebar)
+            .background(p.glassSurface)
             .statusBarsPadding(),
     ) {
         Row(
@@ -1337,7 +1340,7 @@ private fun PinnedMessagesBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(p.bgSurface)
+            .background(p.glassSurface)
             .border(0.5.dp, p.border)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1664,11 +1667,11 @@ private fun ChatComposerArea(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(p.bgSidebar)
+            .background(p.glassSurface)
             .imePadding()
             .navigationBarsPadding(),
     ) {
-        HorizontalDivider(color = p.border)
+        HorizontalDivider(color = p.glassBorder)
 
         if (state.typingUsers.isNotEmpty()) {
             Text(
@@ -1683,7 +1686,7 @@ private fun ChatComposerArea(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(p.bgSurface)
+                    .glassSurface(RoundedCornerShape(14.dp), p)
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {

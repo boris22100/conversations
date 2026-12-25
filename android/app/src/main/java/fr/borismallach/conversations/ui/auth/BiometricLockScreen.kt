@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import fr.borismallach.conversations.ui.icons.AppIcons
 import fr.borismallach.conversations.ui.theme.ConversationsTheme
+import fr.borismallach.conversations.ui.theme.conversationsScreenBackground
 
 /**
  * A5 : écran de verrouillage affiché tant que l'utilisateur ne s'est pas
@@ -35,7 +36,7 @@ fun BiometricLockScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (darkTheme) p.bgMain else p.bgMain)
+            .conversationsScreenBackground(p)
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

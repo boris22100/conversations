@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import fr.borismallach.conversations.BuildConfig
 import fr.borismallach.conversations.ui.icons.AppIcons
 import fr.borismallach.conversations.ui.theme.ConversationsTheme
+import fr.borismallach.conversations.ui.theme.conversationsScreenBackground
+import fr.borismallach.conversations.ui.theme.glassSurface
 
 @Composable
 fun AuthCardScaffold(
@@ -62,7 +64,10 @@ fun AuthCardScaffold(
     content: @Composable () -> Unit,
 ) {
     val p = ConversationsTheme.palette
-    Surface(modifier = Modifier.fillMaxSize(), color = p.bgMain) {
+    Surface(
+        modifier = Modifier.fillMaxSize().conversationsScreenBackground(p),
+        color = Color.Transparent,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -137,10 +142,8 @@ fun AuthCardScaffold(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(p.bgSidebar)
-                    .border(1.dp, p.border, RoundedCornerShape(16.dp))
-                    .padding(20.dp),
+                    .glassSurface(RoundedCornerShape(24.dp), p, elevated = true)
+                    .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 content()
@@ -154,7 +157,10 @@ fun AuthCardScaffold(
 @Composable
 fun BootingScreen() {
     val p = ConversationsTheme.palette
-    Surface(modifier = Modifier.fillMaxSize(), color = p.bgMain) {
+    Surface(
+        modifier = Modifier.fillMaxSize().conversationsScreenBackground(p),
+        color = Color.Transparent,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
