@@ -109,7 +109,9 @@ fun ProfileSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.bgSidebar,
+        containerColor = p.glassSurface,
+        shape = RoundedCornerShape(24.dp),
+        tonalElevation = 6.dp,
         titleContentColor = p.textMain,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -533,7 +535,9 @@ fun CreateOrJoinSpaceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.bgSidebar,
+        containerColor = p.glassSurface,
+        shape = RoundedCornerShape(24.dp),
+        tonalElevation = 6.dp,
         titleContentColor = p.textMain,
         title = { Text("Espaces", style = MaterialTheme.typography.titleMedium) },
         text = {
@@ -651,7 +655,9 @@ fun SpaceSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.bgSidebar,
+        containerColor = p.glassSurface,
+        shape = RoundedCornerShape(24.dp),
+        tonalElevation = 6.dp,
         titleContentColor = p.textMain,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

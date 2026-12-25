@@ -23,6 +23,12 @@ data class ConversationsPalette(
     val away: Color,
     val busy: Color,
     val offline: Color,
+    // Tokens « verre » : surfaces translucides, liseré lumineux, dégradés de fond
+    val glassSurface: Color,
+    val glassSheen: Color,
+    val glassBorder: Color,
+    val scrimTop: Color,
+    val scrimBottom: Color,
 )
 
 val DarkConversationsPalette = ConversationsPalette(
@@ -44,6 +50,11 @@ val DarkConversationsPalette = ConversationsPalette(
     away = Color(0xFFF59E0B),
     busy = Color(0xFFEF4444),
     offline = Color(0xFF71717A),
+    glassSurface = Color(0xB318181B),
+    glassSheen = Color(0xCC26262B),
+    glassBorder = Color(0x14FFFFFF),
+    scrimTop = Color(0xFF0D0D12),
+    scrimBottom = Color(0xFF09090B),
 )
 
 val LightConversationsPalette = ConversationsPalette(
@@ -65,4 +76,9 @@ val LightConversationsPalette = ConversationsPalette(
     away = Color(0xFFD97706),
     busy = Color(0xFFDC2626),
     offline = Color(0xFF94A3B8),
+    glassSurface = Color(0xC7FFFFFF),
+    glassSheen = Color(0xE6FFFFFF),
+    glassBorder = Color(0x1A0F172A),
+    scrimTop = Color(0xFFEAF0F7),
+    scrimBottom = Color(0xFFF3F6F9),
 )

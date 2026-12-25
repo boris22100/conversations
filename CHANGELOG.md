@@ -2,6 +2,16 @@
 
 Toutes les modifications notables de **Conversations** sont documentées ici.
 
+## [1.5.3] - 2026-12-25
+
+### Android — rafraîchissement esthétique « verre & profondeur » (aucun changement serveur)
+
+- **Nouvelle boîte à outils visuelle (`ui/theme/Glass.kt`)** : modificateurs `glassSurface` / `glassCard` (fond translucide en dégradé vertical avec reflet, liseré lumineux 1 dp, ombre douce) et `conversationsScreenBackground` (dégradé de fond d'écran). Choix délibéré : pas de vrai flou GPU — l'effet verre est obtenu par translucidité + liseré + dégradé, sans coût de performance dans les listes.
+- **Palette étendue** : nouveaux tokens `glassSurface`, `glassSheen`, `glassBorder`, `scrimTop` / `scrimBottom` dans les deux thèmes — les couleurs de la charte (accents indigo sombre / vert clair, fonds zinc) sont inchangées.
+- **Surfaces retravaillées** : top bar du chat, barre d'épinglés, barre de saisie et tiroir latéral en verre translucide ; popup de mentions en carte de verre ; tous les dialogues (profil, espaces, notifications, sondage, galerie) en cartes flottantes translucides avec coins 24 dp ; écrans d'authentification et de verrouillage biométrique sur dégradé avec carte de verre centrale.
+- **Coins élargis** : shapes Compose portés à 12/14/20/28 dp pour une silhouette plus douce.
+- Android : `versionCode` 10501 → **10503**.
+
 ## [1.5.1] - 2026-12-24
 
 ### Android — durcissement & fiabilité (aucun changement serveur)
