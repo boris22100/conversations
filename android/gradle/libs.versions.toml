@@ -1,6 +1,6 @@
 # A7 : catalogue de versions centralisé (Dépendabot-friendly)
 [versions]
-agp = "8.9.1"
+agp = "9.5.3"
 kotlin = "2.1.20"
 composeBom = "2025.04.01"
 coreKtx = "1.16.0"
